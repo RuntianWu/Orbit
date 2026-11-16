@@ -5430,7 +5430,7 @@ def session_branch(sid, upto_user_index, new_title=None):
 PROJECTS = os.path.join(CONFIG, "projects.json")
 NAME     = "Orbit"
 VERSION  = "2.0"
-GITHUB   = "https://github.com/Micropeptide"
+GITHUB   = "https://github.com/RuntianWu"
 
 PROJ_LOCK = threading.RLock()    # every read-modify-write of projects.json
 

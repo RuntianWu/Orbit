@@ -3,7 +3,7 @@
 // parsing, picking a release from the GitHub API, pref validation.
 // Covered by test/update-core.test.js.
 
-const REPO = 'Micropeptide/Orbit';
+const REPO = 'RuntianWu/Orbit';
 const TAG_PREFIX = 'desktop-v';
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=20`;
 const RELEASES_PAGE = `https://github.com/${REPO}/releases`;

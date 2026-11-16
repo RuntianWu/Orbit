@@ -10,7 +10,7 @@ Everything that reaches the world (the fetch, the clock) is passed in, so the te
 """
 import json, os, re, threading, time, urllib.request
 
-REPO = "Micropeptide/Orbit"
+REPO = "RuntianWu/Orbit"
 TAG_PREFIX = "desktop-v"
 FEED = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
 PAGE = f"https://github.com/{REPO}/releases"

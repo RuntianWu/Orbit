@@ -42,7 +42,7 @@ if (app.isPackaged) app.setAsDefaultProtocolClient('orbit');
 app.setAboutPanelOptions({
   applicationName: 'Orbit',
   applicationVersion: app.getVersion(),
-  credits: 'Made by Runtian Wu\nruntianwu.com · github.com/Micropeptide',
+  credits: 'Made by Runtian Wu\nruntianwu.com · github.com/RuntianWu',
   copyright: 'MIT licensed',
   website: 'https://runtianwu.com',
 });

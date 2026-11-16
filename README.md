@@ -1024,7 +1024,7 @@ system or your choice.
 It starts Orbit's server when it is not running — through its launchd agent if there is one — and never a second copy.
 
 **Install:** download `Orbit-<version>-arm64.dmg` from the
-[latest desktop release](https://github.com/Micropeptide/Orbit/releases?q=desktop&expanded=true),
+[latest desktop release](https://github.com/RuntianWu/Orbit/releases?q=desktop&expanded=true),
 open it and drag Orbit to Applications. It is not notarized, so the first time right-click
 it → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Orbit.app`). Apple
 Silicon Macs. **Nothing else needs installing first:** the app carries Orbit's server. The first
@@ -1137,8 +1137,8 @@ If scanning does nothing, **Copy a pairing link** in the same panel gives the ad
 <p align="center"><img src="docs/screenshots/phone.png" width="240" alt="Orbit for iPhone: the chat list">
 &nbsp;&nbsp;<img src="docs/screenshots/phone-chat.png" width="240" alt="Orbit for iPhone: a chat with a plot and its goal"></p>
 
-The app lives at [Micropeptide/Orbit-iOS](https://github.com/Micropeptide/Orbit-iOS), with
-an unsigned IPA in its [releases](https://github.com/Micropeptide/Orbit-iOS/releases/latest)
+The app lives at [RuntianWu/Orbit-iOS](https://github.com/RuntianWu/Orbit-iOS), with
+an unsigned IPA in its [releases](https://github.com/RuntianWu/Orbit-iOS/releases/latest)
 for sideloading, or build it from `ios/` with Xcode. Details in
 [docs/phone.md](docs/phone.md) and [docs/tailnet-playbook.md](docs/tailnet-playbook.md).
 
@@ -1167,7 +1167,7 @@ Requires macOS and Python 3.9+. Apple Silicon only for the local model; everythi
 works on any Mac.
 
 ```bash
-git clone https://github.com/Micropeptide/Orbit.git
+git clone https://github.com/RuntianWu/Orbit.git
 cd Orbit
 ./install.sh
 ```
@@ -1347,4 +1347,4 @@ newer than the running process; click *Restart interface*.
 
 ---
 
-Built by **Runtian Wu** · MIT licensed · [runtianwu.com](https://runtianwu.com) · [github.com/Micropeptide](https://github.com/Micropeptide)
+Built by **Runtian Wu** · MIT licensed · [runtianwu.com](https://runtianwu.com) · [github.com/RuntianWu](https://github.com/RuntianWu)

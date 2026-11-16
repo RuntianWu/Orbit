@@ -3118,7 +3118,7 @@ async function showAbout(){
     <div><b>Runtian Wu</b>
      <span>Built on MTPLX and Apple&nbsp;Silicon MLX, with optional hosted and CLI models. Runs on your own machine.</span>
      <span class=links><a href="https://runtianwu.com" target=_blank rel=noopener>runtianwu.com</a>
-      <a href="https://github.com/Micropeptide" target=_blank rel=noopener>github.com/Micropeptide</a>
+      <a href="https://github.com/RuntianWu" target=_blank rel=noopener>github.com/RuntianWu</a>
       <a href="${a.github}" target=_blank rel=noopener>Orbit's source</a></span></div></div>
    <p class=note style="margin:10px 0 0">Model now: <code>${esc(a.model)}</code> · press <span class=kbd>?</span> for shortcuts</p>
   </div></div></div>`;

@@ -155,8 +155,8 @@ function build(hooks) {
         { label: 'Open Orbit in Browser', click: () => links.openExternal(server.baseURL() + '/') },
         { type: 'separator' },
         { label: 'Orbit Website', click: () => links.openExternal('https://runtianwu.com') },
-        { label: 'Orbit on GitHub', click: () => links.openExternal('https://github.com/Micropeptide/Orbit') },
-        { label: 'Runtian Wu on GitHub', click: () => links.openExternal('https://github.com/Micropeptide') },
+        { label: 'Orbit on GitHub', click: () => links.openExternal('https://github.com/RuntianWu/Orbit') },
+        { label: 'Runtian Wu on GitHub', click: () => links.openExternal('https://github.com/RuntianWu') },
       ],
     },
   ];

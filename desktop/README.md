@@ -23,7 +23,7 @@ and adds what a browser tab can't:
 ## Install
 
 1. Download `Orbit-<version>-arm64.dmg` from
-   [GitHub Releases](https://github.com/Micropeptide/Orbit/releases)
+   [GitHub Releases](https://github.com/RuntianWu/Orbit/releases)
    (desktop releases are tagged `desktop-v<version>`).
 2. Open the dmg and drag **Orbit** to **Applications**.
 3. Orbit isn't notarized by Apple, so the first time you open it, right-click

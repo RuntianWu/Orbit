@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../src/main/update-core');
 
-const DL = 'https://github.com/Micropeptide/Orbit/releases/download';
+const DL = 'https://github.com/RuntianWu/Orbit/releases/download';
 
 function fakeRelease(version, extra = {}) {
   const tag = `desktop-v${version}`;
@@ -14,7 +14,7 @@ function fakeRelease(version, extra = {}) {
     draft: false,
     prerelease: false,
     body: `Notes for ${version}`,
-    html_url: `https://github.com/Micropeptide/Orbit/releases/tag/${tag}`,
+    html_url: `https://github.com/RuntianWu/Orbit/releases/tag/${tag}`,
     published_at: '2026-10-01T00:00:00Z',
     assets: [names.dmg, names.zip, names.sums].map((name) => ({
       name, size: 100, browser_download_url: `${DL}/${tag}/${name}`,

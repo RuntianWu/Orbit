@@ -170,8 +170,8 @@ On the Mac, Settings → Phone → **Show a pairing link**, and open the link (o
 - **A model keeps failing:** Orbit can retry on a fallback model; set it under Settings → Models & keys → *When a model keeps failing*.
 - **The phone shows "No chats yet":** the phone and the Mac disagree on how to connect. Re-pair from Settings → Phone with the mode the Mac uses.
 - **The Mac app says Orbit is not running:** it tries to start Orbit's server itself; if it cannot find it, choose your Orbit folder when it asks.
-- **Something else:** Settings → Status shows logs and what is running. Orbit's source and issues are at [github.com/Micropeptide/Orbit](https://github.com/Micropeptide/Orbit).
+- **Something else:** Settings → Status shows logs and what is running. Orbit's source and issues are at [github.com/RuntianWu/Orbit](https://github.com/RuntianWu/Orbit).
 
 ---
 
-Orbit is made by **Runtian Wu** — [runtianwu.com](https://runtianwu.com) · [github.com/Micropeptide](https://github.com/Micropeptide). MIT licensed.
+Orbit is made by **Runtian Wu** — [runtianwu.com](https://runtianwu.com) · [github.com/RuntianWu](https://github.com/RuntianWu). MIT licensed.
