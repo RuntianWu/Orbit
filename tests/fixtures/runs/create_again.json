@@ -1,0 +1,41 @@
+{
+ "command": "create_again",
+ "example": {
+  "data": {
+   "created": false,
+   "dir": "/shared/example/orbit_home/runs/r_00000001",
+   "run_id": "r_00000001",
+   "spec_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.created": [
+   "bool"
+  ],
+  ".data.dir": [
+   "str"
+  ],
+  ".data.run_id": [
+   "str"
+  ],
+  ".data.spec_hash": [
+   "str"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

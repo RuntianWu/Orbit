@@ -33,9 +33,13 @@ const CMDS=[
  {c:'/handoff',d:'a note to carry this chat on in Claude desktop, or another Claude session'},
  {c:'/crew',d:'a builder and a reviewer that keep improving a project until you stop them'},
  {c:'/cluster',d:'your jobs, the queue, the disk, the GPUs and what went wrong on the cluster'},
+ {c:'/runs',d:'Server runs: Claude sessions that keep working on a server while your Mac is off'},
+ {c:'/run',d:'Start a run on a server: /run <task>'},
+ {c:'/stop-runs',d:'stop every server run (each writes a final report first, or stops at once)'},
  {c:'/delegate',d:'let this chat hand small tasks to cheaper models: on, off, or auto (follow Settings)'},
  {c:'/compact',d:'summarise history to free context'},
  {c:'/easy',d:'easy mode on/off — only the essential tools'},
+ {c:'/ultracode',d:'Claude Code plans every task as a multi-agent workflow: on, off, or nothing to see the state'},
  {c:'/settings',d:'open settings'},
  {c:'/memory',d:'memory and instructions'},
  {c:'/prompts',d:'saved prompts'},
@@ -1245,6 +1249,8 @@ function sideOpenSec(name,def){return PREF.get('sec_'+name,def?'1':'0')==='1'}
 // list is only redrawn when something in it changed, keeping your scroll position.
 let WAITING=new Set(), PENDING_ROWS={}, LIST_SIG='', TITLE_N={};
 function rowState(s){
+ // a chat that is a run on a server: working there, or waiting for you (app6.js)
+ if((s.run||(typeof runOfSid==='function'&&runOfSid(s.id)))&&typeof runRowState==='function'){const rr=runRowState(s);if(rr)return rr}
  if(WAITING.has(s.id))return {cls:'wait',icon:'!',tip:'waiting for you — an approval or a question'};
  if(TALKING[s.id])return {cls:'run',icon:'⇄',tip:'waiting for “'+(TALKING[s.id].title||'')+'”'};
  if(RUNNING.has(s.id))return {cls:'run',icon:'<span class=spin></span>',tip:'answering'};
@@ -1342,7 +1348,8 @@ function renderSessions(force){
  // chats that share a name (forks, sessions branched in a terminal or the desktop app): told apart by size
  TITLE_N={};rows.forEach(s=>{const k=String(s.title||'').trim().toLowerCase();if(k)TITLE_N[k]=(TITLE_N[k]||0)+1});
  const sig=JSON.stringify([filterMode,GROUP_BY,term,projFilter,tagFilter,sid,[...RUNNING],[...WAITING],Object.keys(UNSEEN),
-  rows.map(s=>[s.id,s.title,s.mtime,s.pinned,s.archived,s.queued,s.scheduled,s.host,s.n,s.project,s.unread,TITLE_N[String(s.title||'').trim().toLowerCase()]>1]),sessTotal,
+  rows.map(s=>[s.id,s.title,s.mtime,s.pinned,s.archived,s.queued,s.scheduled,s.host,s.n,s.project,s.unread,TITLE_N[String(s.title||'').trim().toLowerCase()]>1,s.run]),sessTotal,
+  typeof runsSig==='function'?runsSig():'',
   Object.entries(typeof PROJECTS==='object'&&PROJECTS||{}).map(([k,v])=>[k,v&&v.name,v&&v.color]),
   PREF.get('sec_ext_claude','0')]);
  if(!force&&sig===LIST_SIG)return;
@@ -1351,13 +1358,16 @@ function renderSessions(force){
  const box=$('#slist');box.innerHTML='';
  // what is going on, at a glance: answering, waiting for you, queued
  const runN=rows.filter(s=>RUNNING.has(s.id)).length, waitN=rows.filter(s=>WAITING.has(s.id)).length,
-       queueN=rows.filter(s=>s.queued).length;
+       queueN=rows.filter(s=>s.queued).length,
+       serverN=typeof runsServerCount==='function'?runsServerCount():0;
  const bar=$('#sidestatus');
- bar.innerHTML=(runN||waitN||queueN)?[
+ bar.innerHTML=(runN||waitN||queueN||serverN)?[
    waitN?`<button class="stchip wait" data-f=attention>! ${waitN} waiting for you</button>`:'',
    runN?`<button class="stchip run" data-f=attention><span class=spin></span> ${runN} answering</button>`:'',
-   queueN?`<button class="stchip queue" data-f=attention>${queueN} with queued messages</button>`:''].join(''):'';
+   queueN?`<button class="stchip queue" data-f=attention>${queueN} with queued messages</button>`:'',
+   serverN?`<button class="stchip run" data-srv=1 title="Server runs that are working or waiting for you">${serverN} on server</button>`:''].join(''):'';
  bar.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  if(b.dataset.srv){openRuns();return}
   const on=filterMode!=='attention';filterMode=on?'attention':'active';$('#filtersel').value=filterMode;renderSessions(true)});
  bar.classList.toggle('on',filterMode==='attention');
  const pass=s=>{
@@ -1443,7 +1453,8 @@ function syncBusy(){
  $('#stopgen').style.display=busy?'':'none';
  const kh=$('#keyhint');if(kh)kh.textContent=busy?'Enter queue · ⌘Enter send in now · Shift+Enter newline':'Enter send · Shift+Enter newline';
  $('#dot').classList.toggle('busy',RUNNING.size>0);
- drawPlanDock();drawModeHint();drawTabs()}      // every chat switch passes through here
+ drawPlanDock();drawModeHint();drawTabs();
+ if(typeof runChatUi==='function')runChatUi()}      // every chat switch passes through here; a run's chat sends to the run
 /* ---------------- model picker ---------------- */
 let MODELS={models:[],current:'',default:''};
 function relabelLive(){document.querySelectorAll('#log .byline[data-live]').forEach(b=>{b.textContent=modelLabel()})}
@@ -1921,6 +1932,9 @@ async function runCmd(cmd,rest){
  if(cmd==='/handoff'){openHandoff();return true}
  if(cmd==='/crew'){openCrew();return true}
  if(cmd==='/cluster'){openCluster();return true}
+ if(cmd==='/runs'){openRuns();return true}
+ if(cmd==='/run'){openRunForm({task:rest});return true}
+ if(cmd==='/stop-runs'){runsStopAll();return true}
  if(cmd==='/delegate'){const w=(rest||'').trim().toLowerCase();
   const val=w==='on'?true:w==='off'?false:(w==='auto'||w==='default')?null:undefined;
   if(val===undefined){toast('usage: /delegate on|off|auto');return true}
@@ -1932,6 +1946,13 @@ async function runCmd(cmd,rest){
   await setStay(val);return true}
  if(cmd==='/resume'){showPane('log');if(typeof openFilter==='function')openFilter();else{const sb=$('#search')||$('#sq');if(sb)sb.focus()}toast('open any chat in the list to carry on with it — Claude Code sessions from the terminal are listed too');return true}
  if(cmd==='/hooks'||cmd==='/config'||cmd==='/mcp'||cmd==='/release-notes'||cmd==='/ide'){claudePanel();return true}
+ if(cmd==='/ultracode'){const w=(rest||'').trim().toLowerCase();
+  if(!onClaudeEngine()){toast('ultracode belongs to Claude Code chats — pick Claude Code in the engine menu');return true}
+  const on=!!(CHATPREFS||{}).ultracode;
+  if(!w){toast('ultracode is '+(on?'on':'off')+' for this chat — /ultracode on|off to change it');return true}
+  const val=w==='on'?true:w==='off'?false:(w==='auto'||w==='default')?null:undefined;
+  if(val===undefined){toast('usage: /ultracode on|off');return true}
+  await setUltracode(val);return true}
  if(cmd==='/effort'){const w=(rest||'').trim().toLowerCase();
   if(!w){openEnginePop(true);const e=$('#heffort');if(e)e.focus();return true}
   if(w==='auto'||w==='default'){await setChatEffort(null);return true}
@@ -2125,7 +2146,7 @@ function approvalBox(p){
  const box=el('<div class="approve ccask" tabindex=0 title="click here, then 1 / 2 / 3, arrows and Enter, or Esc"></div>');
  const disp=toolName(p.name);
  const title={Bash:'Bash command',Python:'Python',Update:'Edit file',Write:'Write file',
-  'Edit notebook':'Edit notebook',Fetch:'Fetch',Agent:'Agent'}[disp]||disp;
+  'Edit notebook':'Edit notebook',Fetch:'Fetch',Agent:'Agent',Workflow:'Run workflow'}[disp]||disp;
  const h=el('<div class=ccttl></div>');h.textContent=title;box.appendChild(h);
  const hasDiff=!!(p.diff&&p.diff.diff);
  const what=el('<div class=ccwhat></div>');
@@ -2137,16 +2158,23 @@ function approvalBox(p){
  // everything else it passed, folded
  const rest=Object.entries(p.args||{}).filter(([k])=>!['command','code','description'].includes(k));
  if(rest.length){const det=el('<details class=ccargs><summary>details</summary><pre></pre></details>');
-  det.querySelector('pre').textContent=p.name+'\n'+rest.map(([k,v])=>{v=typeof v==='object'?JSON.stringify(v):String(v);
+  det.querySelector('pre').textContent=p.name+'\n'+rest.map(([k,v])=>{
+   if(disp==='Workflow'&&k==='script')return argLine(disp,k,v);   // a script is counted, not printed
+   v=typeof v==='object'?JSON.stringify(v):String(v);
    return k+': '+(hasDiff&&v.length>300?v.slice(0,300)+'…':v)}).join('\n');
   what.appendChild(det)}
  box.appendChild(what);
  if(hasDiff)box.appendChild(diffBlock(p.diff,'proposed change'));
  if(p.reason){const r=el('<div class=ccwhy></div>');r.textContent=p.reason;box.appendChild(r)}
- box.appendChild(el('<div class=ccq>Do you want to proceed?</div>'));
+ // a request Orbit or the server had to cut: the person cannot see all of what they would allow, so only "No" is offered
+ const cut=!!p.truncated;
+ if(cut){const w=el('<div class=ccwhy></div>');w.textContent='Only the start of this request could be shown. If you are not sure what the rest says, say No and ask for something smaller.';box.appendChild(w)}
+ box.appendChild(el('<div class=ccq>'+(cut?'Only the start is shown.':'Do you want to proceed?')+'</div>'));
  const who=p.claude?'Claude':p.codex?'Codex':'it';
  const pat=p.suggested_pattern||'';
- const opts=[
+ // the pattern in an option's label: one line, and short
+ const patLabel=pat.replace(/\s+/g,' ').length>60?pat.replace(/\s+/g,' ').slice(0,57)+'…':pat.replace(/\s+/g,' ');
+ const allOpts=[
   {label:'Yes',act:()=>send(true)},
   // "and stop asking" used to mean forever, written to settings. Most of the time it
   // means "for the next twenty minutes", and a grant you cannot mean loosely is one
@@ -2162,9 +2190,10 @@ function approvalBox(p){
                           pattern:pat||'*',note:'allowed in '+p.project.name},'the project rule');
     if(ok)toast('allowed in '+p.project.name);send(true)}}]),
   {label:p.codex?'Yes, and allow this for the rest of the session'
-   :p.claude?"Yes, and don't ask again"+(pat?' for '+pat:'')
-   :'Yes, and always allow'+(pat?' '+pat:' this'),act:()=>alwaysRow()},
+   :p.claude?"Yes, and don't ask again"+(pat?' for '+patLabel:'')
+   :'Yes, and always allow'+(pat?' '+patLabel:' this'),act:()=>alwaysRow()},
   {label:`No, and tell ${who} what to do differently`,hint:'esc',act:()=>whyRow()}];
+ const opts=cut?allOpts.slice(-1):allOpts;
  const list=el('<div class=ccopts></div>');
  let sel=0;
  const draw=()=>[...list.children].forEach((r,i)=>r.classList.toggle('sel',i===sel));
@@ -2196,11 +2225,19 @@ function approvalBox(p){
   if(box.querySelector('.alwaysrow'))return box.querySelector('.alwaysrow input').focus();
   const row=el('<div class=alwaysrow></div>');
   const inp=document.createElement('input');inp.type='text';
-  inp.value=pat||'*';inp.spellcheck=false;
+  // an unattended run has nobody to catch a rule that is too wide: its box starts from the exact input, or empty, never '*'
+  inp.value=pat||(p.run?'':'*');inp.spellcheck=false;
+  if(p.run&&!pat)inp.placeholder='the exact command or path to allow';
   if(p.claude)inp.title='a Claude Code permission rule, e.g. Bash(git diff:*), Read, WebFetch(domain:nih.gov) — or mode:acceptEdits';
   const ok=el(p.claude?'<button>Don\'t ask again</button>':'<button>Always allow this</button>');
   const cancel=el('<button>Cancel</button>');
-  ok.onclick=()=>send(true,{always:true,pattern:inp.value,note:`${p.name}: ${inp.value}`});
+  ok.onclick=()=>{
+   const pv=inp.value.trim();
+   if(p.run){
+    // a rule for a run that nobody is watching: an empty box means nothing was chosen, and a bare '*' means every use of the tool
+    if(!pv){toast('Type what to allow, for example the exact command');inp.focus();return}
+    if(pv==='*'&&!confirm('This lets the run use '+(p.name||'this tool')+' for anything, for the rest of the run, with nobody watching. Allow it?'))return}
+   send(true,{always:true,pattern:inp.value,note:`${p.name}: ${inp.value}`})};
   inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();ok.click()}if(e.key==='Escape'){e.preventDefault();row.remove()}};
   cancel.onclick=()=>row.remove();
   row.appendChild(inp);row.appendChild(ok);row.appendChild(cancel);
@@ -2234,6 +2271,12 @@ function approvalBox(p){
 // A prompt takes its numbers, the arrows, Enter and Esc only when it has the focus (click it, or
 // Tab to it) or nothing else does -- never while the message box has it, where a "1" or an
 // Enter meant for your own message would otherwise answer "yes" to a command.
+// The prompt a key answers: one that is on screen (a hidden pane keeps its cards, drawn or stale), the chat's own before a pane's.
+function pickAskBox(cands){
+ const vis=[...cands].filter(b=>b._keys&&!b._done&&b.getClientRects().length>0);
+ const inChat=vis.filter(b=>b.closest('#wrap'));
+ return (inChat.length?inChat:vis).pop()
+}
 addEventListener('keydown',e=>{
  if(composing(e))return;                      // never answer a prompt from a candidate pick
  if(e.metaKey||e.ctrlKey||e.altKey||$('#modalhost').innerHTML)return;
@@ -2241,7 +2284,7 @@ addEventListener('keydown',e=>{
  const inBox=ae&&ae.closest&&ae.closest('.ccask:not(.answered)');
  if(!inBox&&ae&&ae!==document.body)return;
  if(inBox&&/^(input|textarea|select|button|summary)$/i.test(ae.tagName))return;   // their own keys
- const open=inBox||[...document.querySelectorAll('#wrap .ccask:not(.answered)')].filter(b=>b._keys&&!b._done).pop();
+ const open=inBox||pickAskBox(document.querySelectorAll('#wrap .ccask:not(.answered), #runs .ccask:not(.answered), #runbanner .ccask:not(.answered)'));
  if(open&&open._keys&&open._keys(e)){e.preventDefault();e.stopImmediatePropagation()}},true);
 
 // A question the model asks mid-task (ask_user): pick an option or type an answer.
@@ -2317,6 +2360,7 @@ async function drawClaudeBar(){
   b.querySelector('.cqi').onclick=()=>isCodexChat()?codexPanel():claudePanel();
   b.querySelector('.cqdir').onclick=()=>folderDialog()}
  b.style.display='';
+ if(typeof runsKeepChip==='function')runsKeepChip(b);       // "Keep running on server" (app6.js)
  {const cx=isCodexChat();const ci=b.querySelector('.cqi');ci.textContent=cx?'Codex':'Claude Code';ci.title=cx?'Codex thread — click for details':'Claude Code session'}
  try{CQ_INFO=await (await fetch('/api/claude/info?sid='+encodeURIComponent(sid))).json();CQ_INFO.sid_for=sid}catch(e){return}
  b.querySelector('select').value=(CQ_INFO.prefs||{}).permission_mode||(CQ_INFO.settings||{}).permission_mode||CQ_INFO.claude_default_mode||'default';
@@ -2401,6 +2445,9 @@ function engineOfModel(id){id=id||'';
  if(id.startsWith('codex:'))return 'codex';
  if(id.startsWith('harness:')||id.startsWith('claude-qwen-cli'))return 'claude';
  return MODELS.harness_mode?'claude':(MODELS.codex_mode&&!MODELS.harness_mode)?'codex':'orbit'}
+// the one test for "this chat runs on Claude Code": the engine chip, the Ultracode row, /ultracode and the
+// keyword note all ask it
+function onClaudeEngine(){return engineOfModel(MODELS.current||MODELS.default||'')==='claude'}
 function shortModelName(id){
  const m=(MODELS.models||[]).find(x=>x.id===id);
  let n=m?(m.label||m.model):(id||'pick a model');
@@ -2419,6 +2466,10 @@ function drawEngineUI(){
   const id=(CHATPREFS||{}).claude_account,a=accs.find(x=>x.id===id)||accs.find(x=>x.home)||accs[0];
   if(a)extra.push(a.label)}
  const ef=(CHATPREFS||{}).reasoning_effort;if(ef)extra.push(ef==='xhigh'?'extra high':ef);
+ // ultracode is Claude Code's own switch, so only that engine shows it
+ const ur=$('#ultrarow'),cb=$('#hultra'),ultra=!!(CHATPREFS||{}).ultracode;
+ if(ur&&cb){ur.style.display=onClaudeEngine()?'':'none';cb.checked=ultra;cb.onchange=()=>setUltracode(cb.checked)}
+ if(ultra&&onClaudeEngine())extra.push('ultracode');
  chip.querySelector('.engextra').textContent=extra.length?'· '+extra.join(' · '):'';
  chip.title=eng.label+' · '+(shortModelName(cur))+(extra.length?' · '+extra.join(' · '):'')+' — click to change';
  const box=$('#engpills');if(!box)return;box.innerHTML='';
@@ -3505,6 +3556,8 @@ async function go(opts){
   toQueue=await stillBusy()}
  if(toQueue)return enqueue(t,raw);
  if(t==='/'){showMenu();return}
+ // a chat that is a run on a server: its few slash commands, and no message to a run that has ended (app6.js)
+ if(typeof runChatSend==='function'&&runChatSend(t))return;
  // "! command" runs it yourself; "# note" saves a memory -- Claude Code's two shortcuts
  if(/^!\s*\S/.test(t)&&!atts.length){q.value='';q.style.height='auto';closeMenu();clearDraft(sid);
   syncComposerMode();return runBang(t.replace(/^!\s*/,''))}
@@ -3517,7 +3570,9 @@ async function go(opts){
  const CLAUDE_OWN=['/compact','/context'];
  const orbitCmd=c0=>(CMDS.some(x=>x.c===c0)||!!PROMPTS[c0.slice(1)])
    && !(isClaudeChat()&&CLAUDE_OWN.includes(c0));
- if(t.startsWith('/')&&!(isClaudeChat()&&!orbitCmd(t.split(' ')[0]))){const c=t.split(' ')[0],rest=t.slice(c.length).trim();
+ // a server run's chat sends a path or other slash text on to the run, whatever model the chat shows
+ const toRun=typeof runOfSid==='function'&&typeof runSlashKind==='function'&&!!runOfSid(sid)&&runSlashKind(t)==='text';
+ if(t.startsWith('/')&&!toRun&&!(isClaudeChat()&&!orbitCmd(t.split(' ')[0]))){const c=t.split(' ')[0],rest=t.slice(c.length).trim();
   if(PROMPTS[c.slice(1)]){q.value=expandPrompt(PROMPTS[c.slice(1)].text,rest);return}
   if(await runCmd(c,rest))return;
   // unknown command — don't send it as a message
@@ -3530,6 +3585,8 @@ async function go(opts){
  const sentPastes=PASTES;PASTES={};
  const sending=atts;atts=[];$('#chips').innerHTML='';drawDiffNotes();
  if(opts.effort)sysline('retrying with '+opts.effort+' reasoning effort');
+ // the word alone (outside a code block) is what Claude Code looks for; whether it then plans a workflow is its call
+ if(onClaudeEngine()&&/\bultracode\b/i.test(t.replace(/```[\s\S]*?```/g,'')))sysline('ultracode: asked Claude Code to plan this turn as a workflow');
  const sendSid=sid;                       // this answer belongs to THIS chat
  if(GOAL_OFFERS[sendSid]){delete GOAL_OFFERS[sendSid];drawGoal()}   // you moved on: the Mac withdraws it too
  if(stoppedSid===sendSid)stoppedSid=null;  // a Stop applies to the answer it stopped, not the next
@@ -3559,7 +3616,8 @@ async function go(opts){
  const thoughtFor=()=>'thought for '+fmtSecs((performance.now()-tThink)/1000);
  try{
   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({message:t,attachments:sending,effort:opts.effort,sid:sendSid,goal:!!opts.goal})});
+   body:JSON.stringify({message:t,attachments:sending,effort:opts.effort,sid:sendSid,goal:!!opts.goal,
+    run_now:(opts.now&&typeof runOfSid==='function'&&runOfSid(sendSid))?true:undefined})});
   // a refusal or a crash on the Mac comes back as JSON, not a stream: reading it as one
   // found no events, showed "(no answer)" and announced "Answer ready"
   if(!r.ok||!r.body){let d={};try{d=await r.json()}catch(_){}
@@ -3584,9 +3642,10 @@ async function go(opts){
     let m;try{m=JSON.parse(ln.slice(6))}catch(_){continue}
     if(m.k==='queued_message'){
      // the server had it wait instead: this chat (or every slot) was busy
-     queuedBy=m.p;if(ubub&&ubub.remove)ubub.remove();a.m.remove();
+     queuedBy=m.p;const toRun=typeof runOfSid==='function'&&runOfSid(sendSid);   // a run's chat keeps your message: the run reads it
+     if(!toRun&&ubub&&ubub.remove)ubub.remove();a.m.remove();
      if(m.p.queue){QUEUE=m.p.queue;QUEUE_SID=sendSid;if(sid===sendSid)drawQueue()}
-     toast('queued — '+(m.p.why||'it starts when there is room'));continue}
+     toast(toRun?(m.p.why||'Sent to the run'):'queued — '+(m.p.why||'it starts when there is room'));continue}
     if(!away&&(!mine()||!a.m.isConnected))away=true;
     if(away){
      if(m.k==='end')endP=m.p||{};
@@ -4083,7 +4142,7 @@ async function drawServers(gen){
    <div class=sec>Tell me</div>
    <div class=grid>
     <label>E-mail</label><div class=sw><input type=text data-n=email placeholder="empty: no e-mail" style="min-width:300px"><button class=ghost data-a=testmail>Send a test</button>
-     <span class=note>sent by the cluster itself, not from your own mail account, so it arrives even when this Mac is off. Applies from the next start. The cluster delivers to user@mail.cluster.example.edu</span></div>
+     <span class=note>sent by the cluster itself, not from your own mail account, so it arrives even when this Mac is off. Applies from the next start.</span></div>
     <label>When it</label><div class=sw style="flex-wrap:wrap;gap:14px">
      <label><input type=checkbox data-e=ready> is ready</label><label><input type=checkbox data-e=stopped> stops</label><label><input type=checkbox data-e=failed> fails</label></div>
     <label>Also</label><div class=sw><input type=checkbox data-n=desktop><span class=note>a notification on this Mac, while Orbit is running</span></div>

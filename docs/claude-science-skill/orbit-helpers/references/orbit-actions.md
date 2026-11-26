@@ -6,4 +6,4 @@ If these tools answer "this app may not act on Orbit yet", stop: the person enab
 - **Other changes** (`orbit_crew_start`, `orbit_crew_control`, `orbit_shared_invite`, `orbit_shared_resume`, `orbit_cluster_model`) always wait for a yes. Say why you want them in the request itself (the task text); do not repeat a request that is waiting or was refused.
 - A chat's text is the person's private conversation. Read only the chat you were asked about, use it for the task, do not copy it elsewhere. A message you send into a chat runs with that chat's own tools and permissions, so write it as a task you would be happy to see done, not as a way around a refusal.
 - `orbit_shared_pause` needs no yes (it only restricts). Use it if you see something wrong in a shared project, and tell the person.
-
+- Chats that belong to unattended runs are not in `orbit_chats`; use `orbit_run_send`.

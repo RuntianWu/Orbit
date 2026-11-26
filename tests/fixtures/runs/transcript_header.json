@@ -1,0 +1,31 @@
+{
+ "command": "transcript_header",
+ "example": {
+  "eof": true,
+  "from": 0,
+  "len": 1690,
+  "ok": true,
+  "prefix_ok": true,
+  "size": 1690
+ },
+ "shape": {
+  ".eof": [
+   "bool"
+  ],
+  ".from": [
+   "number"
+  ],
+  ".len": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".prefix_ok": [
+   "bool"
+  ],
+  ".size": [
+   "number"
+  ]
+ }
+}

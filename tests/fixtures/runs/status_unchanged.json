@@ -1,0 +1,33 @@
+{
+ "command": "status_unchanged",
+ "example": {
+  "data": {
+   "rev": 5,
+   "unchanged": true
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.rev": [
+   "number"
+  ],
+  ".data.unchanged": [
+   "bool"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

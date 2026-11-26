@@ -1,0 +1,31 @@
+{
+ "command": "ack",
+ "example": {
+  "data": {
+   "acked": {
+    "notices": 1
+   }
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.acked.notices": [
+   "number"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

@@ -71,3 +71,30 @@ def _nothing_outlives_a_test(tmp_path_factory):
     HARN._learned_path = lambda root: str(cfg / "learned-windows.json")
     yield
     q.SESSIONS, q.goal_audit, CE._work_dir, HARN._learned_path = saved
+
+
+@pytest.fixture(autouse=True)
+def _runs_files_redirected(tmp_path, monkeypatch):
+    """Server runs (docs/UNATTENDED.md 11.1): every module-level file path of the runs modules points into this test's tmp dir, so
+    no test reads or writes the real ledger, host profiles, templates, transcript mirrors, policy, audit or events files. A module
+    that cannot be imported yet (a partial tree) is skipped; nothing here touches the network."""
+    base = tmp_path / "runs-config"
+    base.mkdir(exist_ok=True)
+    try:
+        import runs
+    except Exception:
+        runs = None
+    if runs is not None:
+        monkeypatch.setattr(runs, "RUNS_FILE", str(base / "runs.json"), raising=False)
+        monkeypatch.setattr(runs, "HOSTS_FILE", str(base / "run_hosts.json"), raising=False)
+        monkeypatch.setattr(runs, "TEMPLATES_FILE", str(base / "run-templates.json"), raising=False)
+        monkeypatch.setattr(runs, "RUNS_MIRROR_DIR", str(base / "run-transcripts"), raising=False)
+    try:
+        import run_policy
+    except Exception:
+        run_policy = None
+    if run_policy is not None:
+        monkeypatch.setattr(run_policy, "POLICY_FILE", str(base / "run_policy.json"), raising=False)
+        monkeypatch.setattr(run_policy, "AUDIT_FILE", str(base / "run_audit.jsonl"), raising=False)
+        monkeypatch.setattr(run_policy, "EVENTS_FILE", str(base / "run_events.json"), raising=False)
+    yield

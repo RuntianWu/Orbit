@@ -24,6 +24,7 @@
  <symbol id=i-search viewBox="0 0 16 16"><circle cx=7 cy=7 r=4.3 /><path d="m10.3 10.3 3.2 3.2"/></symbol>
  <symbol id=i-crew viewBox="0 0 16 16"><path d="M2.8 7.2a5.2 5.2 0 0 1 9.2-2.4L13.2 6M13.2 3v3h-3M13.2 8.8a5.2 5.2 0 0 1-9.2 2.4L2.8 10M2.8 13v-3h3"/></symbol>
  <symbol id=i-cluster viewBox="0 0 16 16"><rect x=2.5 y=3 width=11 height=4 rx=1.2 /><rect x=2.5 y=9 width=11 height=4 rx=1.2 /><path d="M5 5h.01M5 11h.01"/></symbol>
+ <symbol id=i-runs viewBox="0 0 16 16"><rect x=2.5 y=3 width=11 height=4 rx=1.2 /><rect x=2.5 y=9 width=11 height=4 rx=1.2 /><path d="M5 5h.01M5 11h.01M9.5 5h2M9.5 11h2"/></symbol>
  <symbol id=i-chat viewBox="0 0 16 16"><path d="M3 4.6A1.6 1.6 0 0 1 4.6 3h6.8A1.6 1.6 0 0 1 13 4.6v4.8a1.6 1.6 0 0 1-1.6 1.6H7.2L4 13.3V11a1.6 1.6 0 0 1-1-1.5z"/></symbol>
  <symbol id=i-files viewBox="0 0 16 16"><path d="M2.5 5.2a1 1 0 0 1 1-1h2.9l1.3 1.5h4.8a1 1 0 0 1 1 1v5.1a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></symbol>
  <symbol id=i-lib viewBox="0 0 16 16"><path d="M2.8 3.4h3.6A1.6 1.6 0 0 1 8 5v8.4a1.4 1.4 0 0 0-1.4-1.2H2.8zM13.2 3.4H9.6A1.6 1.6 0 0 0 8 5v8.4a1.4 1.4 0 0 1 1.4-1.2h3.8z"/></symbol>
@@ -53,6 +54,7 @@
    <button class=navrow id=searchbtn title="Search chats, messages, files and commands"><svg class=si><use href="#i-search"/></svg><span class=lbl>Search</span><kbd>⌘P</kbd></button>
    <button class=navrow id=crewbtn title="A builder and a reviewer chat that keep improving a project, round after round, until you stop them"><svg class=si><use href="#i-crew"/></svg><span class=lbl>Crew</span></button>
    <button class=navrow id=clusterbtn title="Your jobs, the queue, the disk, the GPUs and what went wrong on the cluster"><svg class=si><use href="#i-cluster"/></svg><span class=lbl>Cluster</span></button>
+   <button class=navrow id=runsbtn title="Claude sessions that keep working on a server while your Mac is off"><svg class=si><use href="#i-runs"/></svg><span class=lbl>Server runs</span><span class=rbadge id=runsbadge hidden></span></button>
   </div>
   <div class=navtabs>
     <button id=nav_chats class=on title="Chats"><svg class=si><use href="#i-chat"/></svg><span>Chats</span></button>
@@ -93,6 +95,7 @@
     <b id=title title="click to rename">New chat</b>
     <span id=runbadge class=note style="color:var(--acc)"></span>
     <button class="ghost wtbadge" id=wtbadge style="display:none" onclick="openWorktree()"></button>
+    <button class="ghost wtbadge" id=rnbadge style="display:none"></button>
     <span style="margin-left:auto;display:flex;gap:7px">
       <button class=ghost id=easybtn>easy</button>
       <button class=ghost id=staybtn>stay</button>
@@ -103,11 +106,13 @@
       <button class=ghost id=settings2>settings</button>
     </span>
   </div>
+  <div id=runbanner class=runbanner style="display:none"></div>
   <div id=log><div class=hero id=hero style="display:none"></div><div class=wrap id=wrap></div></div>
   <button class=tobottom id=tobottom>&#8595;</button>
   <div id=files class=fileview style="display:none;overflow-y:auto"></div>
   <div id=lib class=fileview style="display:none;overflow-y:auto"></div>
   <div id=tasks class=fileview style="display:none;overflow-y:auto"></div>
+  <div id=runs class=fileview style="display:none;overflow-y:auto"></div>
   <div id=trash class=fileview style="display:none;overflow-y:auto"></div>
   <div id=shared style="display:none;padding:0;overflow:hidden;flex:1 1 auto;min-height:0;position:relative"></div>
   <div class=composer><div class=cwrap>
@@ -130,6 +135,7 @@
       <select id=hacct class=ghost style="display:none" title="which Claude account this chat runs on"></select></span>
     <select id=modelsel class=ghost title="model for this chat"></select></div></div>
      <div class=engsec><label>Effort</label><div class=engctl><select id=heffort class=ghost title="how hard this chat thinks"></select></div></div>
+     <div class=engsec id=ultrarow style="display:none"><label>Ultracode</label><div class=engctl><label class=sw title="Plan the work as a multi-agent workflow on every task (uses many more tokens)"><input type=checkbox id=hultra><span class=note style="margin-left:0">plan every task as a multi-agent workflow (many more tokens)</span></label></div></div>
      <div class="engsec engagentrow"><label>Agent</label><div class=engctl><select id=agentsel class=ghost><option value="">no agent</option></select></div></div>
     </div>
     <button id=hmode style="display:none"></button><button id=cmode style="display:none"></button>
@@ -160,5 +166,6 @@
 <script src="/app3.js"></script>
 <script src="/app4.js"></script>
 <script src="/app5.js"></script>
+<script src="/app6.js"></script>
 </body>
 </html>

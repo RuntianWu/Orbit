@@ -368,10 +368,13 @@ def install_codex(host, version, cache_root, arch="x86_64", timeout=900):
 
 def session_holders(host, session):
     """Claude Code processes on the host that have this session open (the desktop app keeps one for
-    each session it has open): [(pid, seconds running)]."""
+    each session it has open, and a server run's helper keeps one for its run): [(pid, seconds running)]."""
     if not valid_host(host) or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", str(session or "")): return []
-    rc, out, err = run(host, 'ps -u "$(id -un)" -o pid=,etimes=,args= | grep -F -e "--resume=%s" -e "--session-id=%s" '
-                             '| grep -v grep | awk \'{print $1, $2}\'' % (session, session), timeout=60)
+    # Claude is started with the session as `--resume=<id>` or `--session-id=<id>` by the desktop app, and as `--resume <id>` or
+    # `--session-id <id>` (a space) by a server run's helper: all four forms hold the session. The id (hex and dashes only,
+    # checked above) must end at a space or the end of the line, so a longer id that starts the same is not a match.
+    rc, out, err = run(host, 'ps -u "$(id -un)" -o pid=,etimes=,args= | grep -E -e "--(resume|session-id)[= ]%s( |$)" '
+                             '| grep -v grep | awk \'{print $1, $2}\'' % (session,), timeout=60)
     rows = []
     for line in (out or "").splitlines():
         a = line.split()

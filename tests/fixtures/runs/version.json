@@ -1,0 +1,68 @@
+{
+ "command": "version",
+ "example": {
+  "data": {
+   "features": [
+    "events-rotation",
+    "doorbell",
+    "hibernate",
+    "reap",
+    "spawn",
+    "guard",
+    "ctl-op-id",
+    "set-mode",
+    "notice-n",
+    "gc-run",
+    "notify-test"
+   ],
+   "home": "/shared/example/orbit_home",
+   "host": "example-host",
+   "proto": 1,
+   "python": "3.13.13",
+   "runner_version": "1.0.0",
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.features": [
+   "array"
+  ],
+  ".data.features[]": [
+   "str"
+  ],
+  ".data.home": [
+   "str"
+  ],
+  ".data.host": [
+   "str"
+  ],
+  ".data.proto": [
+   "number"
+  ],
+  ".data.python": [
+   "str"
+  ],
+  ".data.runner_version": [
+   "str"
+  ],
+  ".data.sha256": [
+   "str"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

@@ -180,7 +180,8 @@ class TestToolList(unittest.TestCase):
     def test_every_new_tool_is_listed_with_a_closed_schema(self):
         names = {t["name"] for t in B.TOOLS}
         for n in ("orbit_chats", "orbit_chat_read", "orbit_chat_send", "orbit_chat_new", "orbit_crew_runs", "orbit_crew_start", "orbit_crew_control", "orbit_shared_projects",
-                  "orbit_shared_invite", "orbit_shared_pause", "orbit_shared_resume", "orbit_cluster_models", "orbit_cluster_model"): self.assertIn(n, names)
+                  "orbit_shared_invite", "orbit_shared_pause", "orbit_shared_resume", "orbit_cluster_models", "orbit_cluster_model",
+                  "orbit_run_hosts", "orbit_run_start", "orbit_runs", "orbit_run_read", "orbit_run_wait", "orbit_run_send", "orbit_run_stop", "orbit_run_extend"): self.assertIn(n, names)
         for t in B.TOOLS: self.assertFalse(t["inputSchema"]["additionalProperties"], t["name"])
 
 

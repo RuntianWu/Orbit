@@ -1,0 +1,48 @@
+{
+ "command": "transcript_locate",
+ "example": {
+  "data": {
+   "files": [
+    {
+     "mtime": 1795622323.2983067,
+     "path": "/shared/example/orbit_home/claude/projects/-shared-example-work/00000000-0000-4000-8000-000000000001.jsonl",
+     "session": "00000000-0000-4000-8000-000000000001",
+     "size": 1690
+    }
+   ]
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.files": [
+   "array"
+  ],
+  ".data.files[].mtime": [
+   "number"
+  ],
+  ".data.files[].path": [
+   "str"
+  ],
+  ".data.files[].session": [
+   "str"
+  ],
+  ".data.files[].size": [
+   "number"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

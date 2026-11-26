@@ -283,10 +283,10 @@ def running_sids():
 def restart_blockers():
     """Chats a restart would cut off: those answering, and those whose Claude Code still has
     background agents or shells running (they live inside that process, which ends with us)."""
-    out = list(running_sids())
+    out = [s_ for s_ in running_sids() if not _is_run_chat(s_)]       # a chat that belongs to a server run has nothing here to cut off
     try:
         for sid_ in list(q.CE.BG_TASKS):
-            if sid_ not in out and q.CE.bg_running(sid_): out.append(sid_)
+            if sid_ not in out and not _is_run_chat(sid_) and q.CE.bg_running(sid_): out.append(sid_)
     except Exception:
         pass
     return out
@@ -315,17 +315,18 @@ def background_tasks():
     try:
         for r in q.CE.bg_tasks():
             st_ = STATES.get(r.get("sid"))
-            running = r.get("status") in ("running", "pending")
+            running = r.get("status") in q.CE.BG_ALIVE
             items.append({"kind": "background", "id": r["id"], "sid": r.get("sid"),
                           "title": r.get("description") or r["id"],
-                          "status": ("running" if running else r.get("status") or "ended")
-                                    + (" · " + ("subagent" if r.get("kind") == "agent" else "shell")),
+                          "status": ("paused" if r.get("status") == "paused" else "running" if running else r.get("status") or "ended")
+                                    + (" · " + {"agent": "subagent", "workflow": "workflow"}.get(r.get("kind"), "shell")),
                           "text": r.get("summary") or r.get("command") or "",
                           "chat": (st_.title if st_ else None),
                           "since": r.get("since"), "ended": r.get("ended"),
                           "running": running, "can_stop": bool(running and q.CE.can_stop_task(r.get("sid"))), "subkind": r.get("kind"),
                           "tool_id": r.get("tool_id"), "tools": r.get("tools"), "tokens": r.get("tokens"),
                           "secs": r.get("secs"), "summary": q.CE._report(r.get("summary")),
+                          "agents": r.get("agents"), "phase": r.get("phase"),
                           "steps": (r.get("steps") or [])[-40:], "has_output": bool(r.get("output_file"))})
     except Exception:
         pass
@@ -607,7 +608,7 @@ class H(http.server.BaseHTTPRequestHandler):
     # What a device limited to chats may not do: settings, keys, permissions, pairing,
     # the servers and everything that installs or changes Orbit itself.
     ADMIN_PREFIXES = ("/api/settings", "/api/secrets", "/api/remote", "/api/devices", "/api/permissions",
-                      "/api/mcp/save", "/api/grok", "/api/restart_ui", "/api/server/", "/api/model/provider",
+                      "/api/mcp/save", "/api/grok", "/api/sciencebridge", "/api/claudescience", "/api/runs", "/api/restart_ui", "/api/server/", "/api/model/provider",
                       "/api/model/account", "/api/claude/settings", "/api/claude/skills", "/api/claude/plugins",
                       "/api/codex/settings", "/api/plugins", "/api/skills/", "/api/agents/", "/api/instructions",
                       "/api/backup", "/api/self", "/api/update", "/api/quiet", "/api/bionic", "/api/term", "/api/crew", "/api/selfimprove", "/api/servers", "/api/cluster", "/api/nasbackup", "/api/ccfeatures", "/api/collabhost", "/api/account",
@@ -653,6 +654,67 @@ class H(http.server.BaseHTTPRequestHandler):
     def _refuse_scope(self):
         self._send(403, jdump({"error": "this device may use chats only — allow it more on the Mac, "
                                         "in Settings -> Phone -> Devices"}))
+
+    def _is_admin(self):
+        """You at the machine, or a paired device that may do more than chats."""
+        return REMOTE.device_scope(q.ROOT, getattr(self, "device", None)) != "chat"
+
+    def _run_via(self):
+        """Who is deciding, for the run audit and ledger: "ui" at the machine, "phone:<label>" for a paired device. A request cannot say."""
+        did = getattr(self, "device", None)
+        return "ui" if did is None else "phone:" + _device_label(did)
+
+    def _run_ctx(self):
+        return {"via": self._run_via(), "by": "you"}
+
+    def _sse_once(self, events):
+        """A short event stream (the same shape /api/chat answers with) for an answer that needs no model."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close"); self.end_headers()
+        self.close_connection = True
+        try:
+            for k, pl in events:
+                self.wfile.write(f"data: {jdump({'k': k, 'p': pl})}\n\n".encode())
+        except Exception: pass
+
+    def _chat_run(self, d, b):
+        """/api/chat for a chat that belongs to a run (5.10): the message goes to the run; no answer of Orbit's own is ever started."""
+        sid = d.get("sid") or S.sid
+        res = _run_send(b, d.get("message", ""), now=d.get("run_now") is True, op_id=d.get("op_id"))
+        if not res["ok"]:
+            return self._sse_once([("error", res["error"]), ("end", {"sid": sid, "run": b.get("id"), "error": True})])
+        return self._sse_once([("queued_message", {"item": res["item"], "why": res["why"]}),
+                               ("done", {"sid": sid, "run": b["id"]}),
+                               ("end", {"sid": sid, "queued": True, "run": b["id"]})])
+
+    def _approve_run(self, d):
+        """/api/approve for a parked prompt of a run ("run:<run id>:<request id>"): you at the machine or an admin device only (10.2)."""
+        if not self._is_admin():
+            return self._send(403, jdump({"error": "this device may use chats only — allow it more on the Mac, in Settings -> Phone -> Devices"}))
+        r = _runs()
+        if r is None: return self._send(503, jdump({"error": _RUN_UNAVAILABLE}))
+        kw = {"always": bool(d.get("always")), "pattern": (d.get("pattern") or "").strip(), "note": (d.get("note") or "").strip(),
+              "message": (d.get("message") or "").strip()[:2000], "by": "you", "via": self._run_via()}
+        if isinstance(d.get("op_id"), str) and d["op_id"]: kw["op_id"] = d["op_id"]
+        try:
+            got = r.answer_parked(str(d["id"]), bool(d.get("allow")), **kw) or {}
+        except Exception as e:
+            code, status = getattr(e, "code", ""), int(getattr(e, "status", 0) or 0)
+            if code in ("not_found",) or status == 404: return self._send(404, jdump({"error": "no such request"}))
+            if status == 409 or code in ("conflict", "bad_state"):
+                # the first answer is the answer, as for a chat (the automatic denial after a timeout counts as one)
+                return self._send(409, jdump({"error": "already answered", "allow": getattr(e, "allow", None),
+                                              "detail": str(getattr(e, "message", "") or "")[:300]}))
+            return self._send(status or 500, jdump({"error": str(getattr(e, "message", "") or e)[:300]}))
+        if got.get("already") or got.get("answered"):
+            return self._send(409, jdump({"error": "already answered", "allow": got.get("allow"), "detail": str(got.get("text") or got.get("message") or "")[:300]}))
+        return self._send(200, jdump(dict({"ok": True}, **got)))
+
+    def _run_chat_extra(self, sid, b):
+        """What /api/stamp adds for a chat that belongs to a run."""
+        flag = _run_flags().get(sid) or {}
+        return {"id": b.get("id"), "state": flag.get("state") or b.get("state") or "", "needs_you": bool(flag.get("needs_you", b.get("needs_you")))}
 
     def _refuse_cross_site(self):
         self._send(403, jdump({"error": "cross-site request refused"}))
@@ -867,8 +929,13 @@ class H(http.server.BaseHTTPRequestHandler):
             since = {sid_: round(float(st_.busy_since or 0), 1) for sid_, st_ in list(STATES.items())
                      if st_.lock.locked() and st_.busy_since}
             talking = {a: CHATS.talking_to(a) for a in list(WAITING_ON)}
-            return self._send(200, jdump({"running": running_sids(), "waiting": waiting, "since": since,
-                                          "talking": {k: v for k, v in talking.items() if v},
+            # chats that belong to a server run are not "answering" here: their work is on the server. Those with a parked approval are waiting
+            flags = _run_flags()
+            for sid_ in _run_needs_you():
+                if sid_ not in waiting: waiting.append(sid_)
+            runs_view = {k: {"id": v.get("run"), "state": v.get("state"), "needs_you": bool(v.get("needs_you"))} for k, v in flags.items()}
+            return self._send(200, jdump({"running": [s_ for s_ in running_sids() if s_ not in flags and not _is_run_chat(s_)], "waiting": waiting, "since": since,
+                                          "talking": {k: v for k, v in talking.items() if v}, "runs": runs_view,
                                           "max": (_max_parallel() if _max_parallel() < 10**6 else None)}))
         if p == "/api/home":
             return self._send(200, jdump(home_overview()))
@@ -1108,7 +1175,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 "host": (q.CX.host_for(sid, q.CX.marker_of(msgs) or {}) if q.CX.is_engine(spec) else _chat_host(mk, q.CE.chat_prefs(sid))),
                 "cwd_default": (q.CE.default_remote_dir(_chat_host(mk, q.CE.chat_prefs(sid)))
                                 if _chat_host(mk, q.CE.chat_prefs(sid)) else (q.CE.cfg().get("default_dir") or None)),
-                "claude_default_mode": ((q.CE.read_claude_settings().get("permissions") or {}).get("defaultMode"))}))
+                "claude_default_mode": ((q.CE.read_claude_settings().get("permissions") or {}).get("defaultMode")),
+                "ultracode": {"on": q.CE.ultracode_on(sid) if sid else False,
+                              "workflow_allowed": "Workflow" not in q.CE.denied_tools(q.CE.cfg(), q.CE.model_kind(spec), sid or None)}}))
         if p == "/api/code":
             out = dict(code_is_stale())
             out["restart_waiting"] = _RESTART_WAITING.is_set()
@@ -1343,7 +1412,8 @@ class H(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(fp):
                 return self._send(404, b"", "text/plain")
             ct = "text/css" if fp.endswith(".css") else "application/javascript"
-            return self._send(200, open(fp, "rb").read(), ct)
+            # no-cache: after an update the page must not pair a new app.js with an old app2.js
+            return self._send(200, open(fp, "rb").read(), ct, headers={"Cache-Control": "no-cache"})
         if p.startswith("/vendor/"):
             fp = os.path.normpath(os.path.join(WEB, p.lstrip("/")))
             if not fp.startswith(os.path.join(WEB, "vendor")) or not os.path.exists(fp):
@@ -1394,8 +1464,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 except Exception: return self._send(404, jdump({"error": "no such chat"}))
             try: mtime = os.path.getmtime(q.session_path(sid))
             except OSError: mtime = 0
-            return self._send(200, jdump({"sid": sid, "n": n, "running": running, "mtime": mtime,
-                                          "seq": (st.live.get("seq") if st is not None else 0)}))
+            out = {"sid": sid, "n": n, "running": running, "mtime": mtime,
+                   "seq": (st.live.get("seq") if st is not None else 0)}
+            b = _run_bound(sid)
+            if b:
+                # a chat that belongs to a run is never "answering" on this Mac; the run's own state rides along
+                out["running"] = False
+                out["run"] = self._run_chat_extra(sid, b)
+            return self._send(200, jdump(out))
         if p.startswith("/api/peek/"):
             # read a chat without making it the open one — for a phone caching
             # conversations in the background, which must not move the desktop
@@ -1599,6 +1675,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._send(200, jdump({"before": before, "after": len(st.msgs), "summary": summary}))
         if p == "/api/delete":
             did = d.get("id", "")
+            b = _run_bound(did)
+            if b and (b.get("unavailable") or not b.get("terminal")):
+                return self._send(409, jdump({"error": _RUN_LIVE_TEXT, "code": "run_live", "run": b.get("id")}))
             # A chat that is answering is stopped first and can no longer be written. Its
             # next checkpoint used to put the file straight back, so the chat reappeared --
             # and restoring the bin's older copy later overwrote the rest of that answer.
@@ -2133,8 +2212,19 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._send(200, jdump(q.CE.bridge_call(d.get("token", ""), d.get("name", ""),
                                                            d.get("arguments") or {})))
         if p == "/api/settings":
+            patch = d.get("settings") or {}
+            if isinstance(patch, dict) and any(str(k).startswith("server_runs_") for k in patch):
+                # the server-run switches have ranges and choices of their own: the generic route may not store a value Runs would refuse
+                rr = _runs()
+                if rr is not None:
+                    try:
+                        norm = rr.settings_validate({k: v for k, v in patch.items() if str(k).startswith("server_runs_")})
+                    except Exception as e:
+                        return self._send(400, jdump({"error": str(e) or "that setting is not valid", "code": "bad_request",
+                                                      "field": getattr(e, "field", None)}))
+                    patch = dict({k: v for k, v in patch.items() if not str(k).startswith("server_runs_")}, **norm)
             with LOCK:
-                merged = q._deep_merge(q.load_settings(), d.get("settings") or {})
+                merged = q._deep_merge(q.load_settings(), patch)
                 q.save_settings(merged); q.reload_settings(); S.refresh_tools()
                 if S.msgs and S.msgs[0]["role"] == "system":
                     S.msgs[0]["content"] = q.system_prompt()
@@ -2326,6 +2416,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 "tools": sorted(t["function"]["name"] for t in st.tools)}))
         if p == "/api/session/flag":
             sid = d.get("id") or S.sid
+            b = _run_bound(sid) if d.get("archived") else None
+            if b and (b.get("unavailable") or not b.get("terminal")):
+                return self._send(409, jdump({"error": _RUN_LIVE_TEXT, "code": "run_live", "run": b.get("id")}))
             if not os.path.exists(q.session_path(sid)):
                 # a chat with nothing in it yet: remember the flag until it is saved
                 st = get_state(sid)
@@ -2398,6 +2491,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 m["changes_undone"] = False; m.pop("redo", None)
                 save_session(st)
             return self._send(200, jdump({"ok": True, **r}))
+        if p == "/api/approve" and str(d.get("id") or "").startswith("run:"):
+            return self._approve_run(d)
         if p == "/api/approve":
             rec = PENDING.get(d.get("id"))
             if not rec: return self._send(404, jdump({"error": "no such request"}))
@@ -2442,8 +2537,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 if st_ is not None:
                     try: st_.refresh_tools()
                     except Exception: pass
-            return self._send(200, jdump({"ok": True, "prefs": prefs,
-                                          "effective": q.chat_setting(key, sid_)}))
+            out = {"ok": True, "prefs": prefs, "effective": q.chat_setting(key, sid_)}
+            if key == "ultracode":
+                # a Claude Code that is running (or kept) for this chat takes it now; otherwise it is read at its next start.
+                # A kept process is not restarted by it, except in easy mode (Workflow joins or leaves the deny list) and
+                # when the chat's settings file exists only for this key: the next message then starts a new one
+                out["live"] = q.CE.apply_ultracode(sid_, bool(out["effective"]))
+            return self._send(200, jdump(out))
         if p == "/api/permissions/project":
             lst = q.add_project_rule(d.get("kind") or "allow", d.get("tool") or "*",
                                      d.get("pattern") or "*", d.get("note") or "",
@@ -2771,6 +2871,15 @@ class H(http.server.BaseHTTPRequestHandler):
                 except OSError: ok = False
             return self._send(200, jdump({"ok": ok}))
         if p == "/api/queue":
+            b = _run_bound(d.get("sid")) if d.get("sid") else None
+            if b:
+                # a chat that belongs to a run holds nothing of its own: a message goes straight to the run, and nothing can be scheduled
+                if d.get("op", "") != "add": return self._send(200, jdump({"ok": True, "queue": [], "run": b.get("id")}))
+                if d.get("at") or d.get("repeat"): return self._send(400, jdump({"error": "A run chat cannot hold scheduled messages."}))
+                if d.get("attachments"): return self._send(400, jdump({"error": "Files cannot be sent to a run yet."}))
+                res = _run_send(b, d.get("text", ""), op_id=d.get("op_id"))
+                if not res["ok"]: return self._send(res["status"], jdump({"error": res["error"]}))
+                return self._send(200, jdump({"ok": True, "queue": [], "run": b["id"], "item": res["item"], "why": res["why"]}))
             st = get_state(d.get("sid")) if d.get("sid") else None
             if st is None: return self._send(400, jdump({"error": "which chat?"}))
             op, iid = d.get("op", ""), d.get("id")
@@ -2854,9 +2963,14 @@ class H(http.server.BaseHTTPRequestHandler):
             # the model at its next step. The interrupt cuts a long generation
             # short so the note is read now, not after it finishes writing — a
             # tool that is mid-run is never killed for it.
-            st = STATES.get(d.get("sid") or S.sid)
             text = (d.get("message") or "").strip()
             if not text: return self._send(400, jdump({"error": "empty note"}))
+            b = _run_bound(d.get("sid") or S.sid)
+            if b:
+                res = _run_send(b, text, now=True, op_id=d.get("op_id"))
+                if not res["ok"]: return self._send(res["status"], jdump({"ok": False, "error": res["error"]}))
+                return self._send(200, jdump({"ok": True, "queued": 1, "run": b["id"], "why": res["why"]}))
+            st = STATES.get(d.get("sid") or S.sid)
             if st is None or not _note_if_answering(st, text):
                 return self._send(200, jdump({"ok": False, "running": False}))
             return self._send(200, jdump({"ok": True, "queued": len(st.inbox)}))
@@ -2870,6 +2984,15 @@ class H(http.server.BaseHTTPRequestHandler):
             # A chat must be named. With none, this stopped whichever chat the Mac had open
             # last -- which, with the phone in use too, is not the one anybody meant.
             if not want: return self._send(400, jdump({"error": "which chat? (sid)"}))
+            b = _run_bound(want)
+            if b:
+                # Stop in a run chat ends the run's current step, never the run (the banner stops it)
+                if b.get("unavailable") or _runs() is None: return self._send(503, jdump({"error": _RUN_UNAVAILABLE}))
+                try: _runs().interrupt(b["id"], by="you")
+                except Exception as e:
+                    status, why = _run_error_of(e)
+                    return self._send(status, jdump({"error": why}))
+                return self._send(200, jdump({"ok": True, "sid": want, "run": b["id"], "interrupted": True}))
             st = S if want == S.sid else STATES.get(want)
             if st is None: return self._send(404, jdump({"error": "that chat is not answering"}))
             st.cancel.set()
@@ -2884,7 +3007,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 save_session(st)
             return self._send(200, jdump({"ok": True, "sid": st.sid}))
         if p == "/api/running":
-            return self._send(200, jdump({"running": running_sids(),
+            flags = _run_flags()
+            return self._send(200, jdump({"running": [s_ for s_ in running_sids() if s_ not in flags and not _is_run_chat(s_)],
+                                          "runs": {k: {"id": v.get("run"), "state": v.get("state"), "needs_you": bool(v.get("needs_you"))} for k, v in flags.items()},
                                           "max": (_max_parallel() if _max_parallel() < 10**6 else None)}))
         if p == "/api/prompts/save":
             pr = q.prompts_load(); pr[d.get("name","untitled")] = {"text": d.get("text",""),
@@ -2913,8 +3038,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/chat/import":                       # a saved shared chat becomes a new local chat
             try: return self._send(200, jdump(_import_shared_chat(d.get("payload"))))
             except ValueError as e: return self._send(400, jdump({"error": str(e)}))
+        if p == "/api/runs":
+            code, body = _runs_api(d, self._run_ctx())
+            return self._send(code, jdump(body))
         if p == "/api/sciencebridge":
-            return self._send(*_science_helper_route(d))
+            return self._send(*_science_helper_route(d, via=self._run_via()))
         if p == "/api/claudescience":
             return self._send(*_science_route(d))
         if p == "/api/account":
@@ -3139,6 +3267,8 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def _chat(self):
         d = self._body()
+        b = _run_bound(d.get("sid") or S.sid)
+        if b: return self._chat_run(d, b)
         st = get_state(d.get("sid"))
         def _stream_once(events):
             self.send_response(200)
@@ -3253,12 +3383,20 @@ class _Chats:
         except Exception: return sid_
 
     def _resolve(self, target):
-        """A chat by id, or by title (exact, then the only one containing it)."""
+        """A chat by id, or by title (exact, then the only one containing it). A chat that belongs to a server run is never one a model may write to."""
+        refused = "that chat belongs to a server run: its work is on the server, and only its own chat can message it"
+        t = str(target or "").strip()
+        if t and _is_run_chat(t): return None, refused          # by id, before any state is made for it
+        st_, why = self._resolve_any(target)
+        if st_ is not None and _is_run_chat(st_.sid): return None, refused
+        return st_, why
+
+    def _resolve_any(self, target):
         t = str(target or "").strip()
         if not t: return None, "which chat? give its id or title (chat_list shows them)"
         if re.fullmatch(r"[\w\-]+", t) and (t in STATES or os.path.exists(q.session_path(t))):
             return get_state(t), ""
-        rows = [r for r in q.session_list() if not r.get("external")]
+        rows = [r for r in q.session_list() if not r.get("external") and not r.get("run")]       # a title never finds a chat that belongs to a server run
         exact = [r for r in rows if (r.get("title") or "").strip().lower() == t.lower()]
         if len(exact) == 1: return get_state(exact[0]["id"]), ""
         some = [r for r in rows if t.lower() in (r.get("title") or "").lower()]
@@ -4106,6 +4244,349 @@ def _chat_state(sid):
     return None
 
 
+# ==================================================================== SERVER RUNS (docs/UNATTENDED.md 5.4.3, 5.10, 6, 7.7)
+# A chat can keep working on a server while this Mac is off. `runs.Runs` owns the ledger and the sync loop; this file builds it
+# (lazily, so importing orbit-ui reads no ledger and opens no connection), gives it its two adapters over the chat files and the
+# engine, routes `/api/runs`, and makes the chat routes treat a chat that belongs to a run as what it is: a window on the server.
+# Orbit's quit never stops a run: nothing below calls stop_background, and the runs live on their servers either way.
+try: import runs as RUNS_MOD
+except Exception as _e: print(f"  ! server runs are off: runs.py: {type(_e).__name__}: {_e}"); RUNS_MOD = None
+try: import runs_client as RUNS_CLIENT
+except Exception as _e: print(f"  ! server runs are off: runs_client.py: {type(_e).__name__}: {_e}"); RUNS_CLIENT = None
+try: import run_policy as RUN_POLICY
+except Exception as _e: print(f"  ! unattended runs for other apps are off: run_policy.py: {type(_e).__name__}: {_e}"); RUN_POLICY = None
+try: import run_backend as RUN_BACKEND_MOD
+except Exception as _e: print(f"  ! unattended runs for other apps are off: run_backend.py: {type(_e).__name__}: {_e}"); RUN_BACKEND_MOD = None
+
+_RUNS_OBJ = [None]          # the one Runs (built on first use)
+_POLICY_OBJ = [None]        # the one run_policy.Policy
+_RUNBE_OBJ = [None]         # the one run_backend.RunBackend
+_RUNS_ERR = [""]            # why Runs could not be built, for the page
+_RUNS_BOOTED = [False]      # the sync loop was started (once, never stopped)
+_RUNS_LOCK = threading.RLock()
+_RUN_SETTING_KEYS = tuple(k for k in q.DEFAULTS if k.startswith("server_runs_"))
+_RUN_ENDED = "This run has ended. Re-run it, or continue the conversation here from the run's banner."
+_RUN_UNAVAILABLE = "Server runs are not available right now. Try again in a moment."
+_RUN_LIVE_TEXT = "This chat belongs to a run that is still going. Stop the run first, or keep it running and hide the chat."
+_RUN_CHAT_REFUSED = "that chat is an unattended run; use orbit_run_send (only the app that started it may)."
+
+
+def _runs_settings():
+    """The server_runs_* keys with their current values, plus the phone-push settings Runs reuses."""
+    out = {k: q.S.get(k, q.DEFAULTS[k]) for k in _RUN_SETTING_KEYS}
+    out["push_ntfy_url"] = q.S.get("push_ntfy_url", "") or ""
+    out["push_private"] = bool(q.S.get("push_private"))
+    return out
+
+
+def _runs_save_settings(patch):
+    """Persist validated server_runs_* keys (Runs.settings_set validates; anything else in the patch is ignored here)."""
+    keep = {k: v for k, v in (patch or {}).items() if k in _RUN_SETTING_KEYS}
+    if not keep: return
+    with LOCK:
+        merged = q._deep_merge(q.load_settings(), keep)
+        q.save_settings(merged); q.reload_settings()
+
+
+# Which events reach the Mac and the phone when the event itself does not say (5.6.4); the person's switches apply on top.
+_RUN_MAC_KINDS = frozenset({"needs_you", "finished", "failed", "lost", "needs_login", "expired", "stopped", "ending_soon", "unreachable", "spend_alert"})
+_RUN_PHONE_KINDS = frozenset({"needs_you", "finished", "failed", "lost", "needs_login", "ending_soon", "unreachable"})
+
+
+def _runs_emit(ev):
+    """Runs' notification sink: a Mac notification and a phone push. An event that carries `mac` / `phone` booleans has already been
+    decided by Runs (quiet hours, merging, the run's own alert switches); otherwise the table of 5.6.4 and the settings decide."""
+    try:
+        kind = str(ev.get("kind") or "")
+        cfg = _runs_settings()
+        title = str(ev.get("title") or "Server run")[:80]
+        text = str(ev.get("text") or "")[:300]
+        sid = ev.get("sid") or None
+        mac = ev["mac"] if isinstance(ev.get("mac"), bool) else (kind in _RUN_MAC_KINDS and bool(cfg.get("server_runs_alert_mac")))
+        phone = ev["phone"] if isinstance(ev.get("phone"), bool) else (
+            (kind in _RUN_PHONE_KINDS or (kind == "limit" and bool(cfg.get("server_runs_notify_limit")))) and bool(cfg.get("server_runs_alert_phone")))
+        if mac: q.notify(title, text)
+        if phone: q.push_notify(title, text, sid=sid)
+    except Exception as e:
+        print(f"  ! run notification: {type(e).__name__}: {e}")
+
+
+class _RunChats:
+    """runs.ChatStore over Orbit's chat files (5.4.3). A run chat is an ordinary chat file with the extras `run`, `host` and `cwd`;
+    it never gets `running_since` (no answer of Orbit's own is ever in flight in it)."""
+
+    _lock = threading.RLock()
+
+    def create(self, title, cwd, host_ssh, run_id, first_user_text=""):
+        sid = new_sid()
+        msgs = []
+        if first_user_text:
+            msgs.append({"role": "user", "content": str(first_user_text), "t": time.time(), "run_pending": True})
+        with self._lock:
+            q.session_save(sid, msgs, str(title or "Server run")[:120],
+                           {"run": run_id, "host": host_ssh, "cwd": cwd, "title_auto": False})
+        return sid
+
+    def exists(self, sid):
+        return bool(sid) and os.path.exists(q.session_path(sid))
+
+    def load(self, sid):
+        try: return list(q.session_load(sid)[0] or [])
+        except (OSError, ValueError): return []
+
+    def save(self, sid, messages):
+        with self._lock:
+            try: raw = json.load(open(q.session_path(sid)))
+            except (OSError, ValueError): raw = {}
+            if not isinstance(raw, dict): raw = {}
+            extra = {k: v for k, v in raw.items() if k not in ("schema", "title", "messages", "saved", "running_since")}
+            q.session_save(sid, list(messages), raw.get("title"), extra)
+        st = STATES.get(sid)
+        if st is not None and not st.lock.locked(): st.msgs = list(messages)          # a window that has this chat open sees the import
+
+    def set_extra(self, sid, **kw):
+        with self._lock:
+            kw.pop("running_since", None)
+            q.session_meta(sid, **kw)
+
+    def title(self, sid):
+        try: return str(q.chat_fields(sid).get("title") or "")
+        except Exception: return ""
+
+
+class _RunEngine:
+    """runs.EngineHooks over claude_engine and ssh_remote (5.4.3); runs.py never imports the engine."""
+
+    def convert(self, transcript_path):
+        return q.CE.convert(transcript_path)
+
+    def close_live(self, sid):
+        q.CE.close_live(sid, "moved to a server run")
+
+    def handoff_text(self, sid):
+        msgs = _RunChats().load(sid)
+        title = _RunChats().title(sid)
+        try:
+            if q.CE.marker_of(msgs):
+                got = q.CE.handoff_text(sid, title, msgs)
+                if got and got.get("text"): return got["text"]
+        except Exception:
+            pass
+        lines = []
+        for m in [m for m in msgs if m.get("role") in ("user", "assistant")][-6:]:
+            c = m.get("content")
+            if isinstance(c, list): c = " ".join(x.get("text", "") for x in c if isinstance(x, dict))
+            c = re.sub(r"\s+", " ", str(c or "")).strip()
+            if c: lines.append(("You: " if m["role"] == "user" else "Assistant: ") + c[:700])
+        return "\n".join(lines)
+
+    def session_holders(self, host_ssh, session_id):
+        import ssh_remote
+        return ssh_remote.session_holders(host_ssh, session_id)
+
+    def remote_transcript(self, sid):
+        try:
+            mk = q.CE.marker_of(_RunChats().load(sid)) or {}
+            host, session, cwd = mk.get("host"), mk.get("session"), mk.get("cwd")
+            if not (host and session): return {}
+            return {"session_id": session, "host_path": f"~/.claude/projects/{q.CE.encode_cwd(cwd)}/{session}.jsonl",
+                    "host_ssh": host, "cwd": cwd}
+        except Exception:
+            return {}
+
+    def is_busy(self, sid):
+        st = STATES.get(sid)
+        return bool(st is not None and st.lock.locked())
+
+    def interrupt(self, sid):
+        st = STATES.get(sid)
+        if st is not None: st.cancel.set()
+
+
+def _runs():
+    """The one Runs, built on first use; None when it cannot be built (the routes then say so, and chats that belong to a run are
+    never given an engine turn of their own)."""
+    with _RUNS_LOCK:
+        if _RUNS_OBJ[0] is None and RUNS_MOD is not None and RUNS_CLIENT is not None and not _RUNS_ERR[0]:
+            try:
+                client = RUNS_CLIENT.RunnerClient(RUNS_CLIENT.SshTransport(), os.path.join(q.CODE_ROOT, "bin", "orbit-runner"))
+                _RUNS_OBJ[0] = RUNS_MOD.Runs(client=client, settings=_runs_settings, save_settings=_runs_save_settings,
+                                             chats=_RunChats(), engine=_RunEngine(), emit=_runs_emit)
+            except Exception as e:
+                _RUNS_ERR[0] = f"{type(e).__name__}: {e}"
+                print(f"  ! server runs could not start: {_RUNS_ERR[0]}")
+        return _RUNS_OBJ[0]
+
+
+def _policy():
+    with _RUNS_LOCK:
+        if _POLICY_OBJ[0] is None and RUN_POLICY is not None:
+            try: _POLICY_OBJ[0] = RUN_POLICY.Policy(os.path.dirname(RUN_POLICY.POLICY_FILE))
+            except Exception as e: print(f"  ! run policy could not start: {type(e).__name__}: {e}")
+        return _POLICY_OBJ[0]
+
+
+class _LazyPolicy:
+    """What SCIENCE is given as `policy`: the real Policy is only built (and its files only read) when the bridge first uses it."""
+    def __getattr__(self, name):
+        p = _policy()
+        if p is None: raise AttributeError(name)
+        return getattr(p, name)
+
+    def __bool__(self): return RUN_POLICY is not None
+
+
+POLICY = _LazyPolicy()
+
+
+def _run_backend():
+    with _RUNS_LOCK:
+        if _RUNBE_OBJ[0] is None and RUN_BACKEND_MOD is not None:
+            r, p = _runs(), _policy()
+            if r is not None and p is not None:
+                try:
+                    _RUNBE_OBJ[0] = RUN_BACKEND_MOD.RunBackend(r, p, run_pointer=lambda *a, **k: SCIENCE.run_pointer(*a, **k), now=time.time)
+                except Exception as e: print(f"  ! run backend could not start: {type(e).__name__}: {e}")
+        return _RUNBE_OBJ[0]
+
+
+def _runs_boot():
+    """Startup (called once from the server's main block): build Runs, register the backend as a listener and start the sync loop.
+    Idempotent. Never undone: quitting Orbit leaves every run going on its server."""
+    with _RUNS_LOCK:
+        if _RUNS_BOOTED[0]: return _RUNS_OBJ[0]
+        r = _runs()
+        if r is None: return None
+        be = _run_backend()
+        if be is not None:
+            try: r.add_listener(be.on_event)
+            except Exception as e: print(f"  ! run listener: {type(e).__name__}: {e}")
+        try: r.start_background()
+        except Exception as e: print(f"  ! server runs sync loop: {type(e).__name__}: {e}")
+        _RUNS_BOOTED[0] = True
+        return r
+
+
+def _is_run_chat(sid):
+    """The chat file says it belongs to a run (cheap and cached). A chat like that never has an answer of Orbit's own."""
+    try: return bool(sid) and bool(q.chat_fields(sid).get("run"))
+    except Exception: return False
+
+
+def _run_bound(sid):
+    """Runs.bound(sid) for a chat that belongs to a run: {"id","state","terminal","host_id","needs_you"}; None for an ordinary chat.
+    A chat that says it belongs to a run but cannot be looked up now answers {"unavailable": True, ...}: it is refused, never answered locally."""
+    if not _is_run_chat(sid): return None
+    rid = str(q.chat_fields(sid).get("run") or "")
+    r = _runs()
+    if r is None: return {"id": rid, "state": "", "terminal": False, "host_id": "", "needs_you": False, "unavailable": True}
+    try: return r.bound(sid) or None
+    except Exception as e:
+        print(f"  ! run lookup for {sid}: {type(e).__name__}: {e}")
+        return {"id": rid, "state": "", "terminal": False, "host_id": "", "needs_you": False, "unavailable": True}
+
+
+def _run_flags():
+    """{sid: {"run","state","needs_you"}} for the sidebar and /api/running; never builds Runs."""
+    r = _RUNS_OBJ[0]
+    if r is None: return {}
+    try: return dict(r.chat_flags() or {})
+    except Exception: return {}
+
+
+def _run_needs_you():
+    r = _RUNS_OBJ[0]
+    if r is None: return []
+    try: return list(r.needs_you_sids() or [])
+    except Exception: return []
+
+
+def _run_host_label(b):
+    try:
+        hid = b.get("host_id") or ""
+        for h in (_runs().hosts() or []):
+            if h.get("id") == hid: return str(h.get("label") or hid)
+        return hid or "the server"
+    except Exception:
+        return str(b.get("host_id") or "the server")
+
+
+def _run_error_of(e):
+    """(status, text) for a RunError or any exception raised by Runs."""
+    code = getattr(e, "code", "")
+    if code in ("bad_state", "conflict", "run_live") or getattr(e, "status", 0) == 409: return 409, _RUN_ENDED
+    return int(getattr(e, "status", 0) or 500), str(getattr(e, "message", "") or e)[:300]
+
+
+def _run_send(b, text, now=False, op_id=None):
+    """A person's message to a run chat's run (5.10). -> {"ok": True, "item", "why", "reply"} or {"ok": False, "error", "status"}."""
+    text = str(text or "").strip()
+    if not text: return {"ok": False, "error": "Nothing to send.", "status": 400}
+    if b.get("unavailable"): return {"ok": False, "error": _RUN_UNAVAILABLE, "status": 503}
+    if b.get("terminal"): return {"ok": False, "error": _RUN_ENDED, "status": 409}
+    r = _runs()
+    if r is None: return {"ok": False, "error": _RUN_UNAVAILABLE, "status": 503}
+    kw = {"now": bool(now), "from_": "you"}
+    if isinstance(op_id, str) and op_id: kw["op_id"] = op_id
+    try: rep = r.note(b["id"], text, **kw) or {}
+    except Exception as e:
+        status, why = _run_error_of(e)
+        return {"ok": False, "error": why, "status": status}
+    label = _run_host_label(b)
+    if not rep.get("applied"):
+        why = f"Saved. Will send when Orbit can reach {label}."
+    elif now:
+        why = f"Sent to the run on {label}. Interrupting its current step."
+    else:
+        why = f"Sent to the run on {label}. It reads it after its current step."
+    item = {"id": rep.get("op_id") or uuid.uuid4().hex[:10], "text": text, "run": b["id"], "t": time.time(),
+            "applied": bool(rep.get("applied")), "queued": bool(rep.get("queued"))}
+    return {"ok": True, "item": item, "why": why, "reply": rep}
+
+
+def _device_label(did):
+    if did == "legacy": return "legacy"
+    name = ""
+    try:
+        for dv in REMOTE.list_devices(q.ROOT).get("devices", []):
+            if dv.get("id") == did: name = str(dv.get("name") or ""); break
+    except Exception:
+        pass
+    clean = re.sub(r"[^\w .@-]", "", name).strip()[:40]
+    return clean or str(did)[:40]
+
+
+def _runs_api(d, ctx):
+    """/api/runs: `op in runs.OPS` -> RUNS.api(d, ctx); `op in run_policy.OPS` -> POLICY.api(d, ctx); anything else is a 400."""
+    op = d.get("op") if isinstance(d, dict) else None
+    if not isinstance(op, str) or not op:
+        return 400, {"error": "unknown request", "code": "bad_request", "field": "op"}
+    try:
+        if RUNS_MOD is not None and op in RUNS_MOD.OPS:
+            r = _runs()
+            if r is None: return 503, {"error": "Server runs are not available here" + (f" ({_RUNS_ERR[0]})" if _RUNS_ERR[0] else "") + ".", "code": "internal"}
+            return r.api(d, ctx)
+        if RUN_POLICY is not None and op in RUN_POLICY.OPS:
+            p = _policy()
+            if p is None: return 503, {"error": "Unattended runs for other apps are not available here.", "code": "internal"}
+            return p.api(d, dict(ctx, runs=_runs(), bridge=SCIENCE))
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return 500, {"error": f"{type(e).__name__}: {e}", "code": "internal"}
+    return 400, {"error": "unknown request", "code": "bad_request", "field": "op"}
+
+
+def _decide_kwargs(fn, kw):
+    """The keywords `fn` accepts: an older Bridge.decide(job, approve) is given only what it knows."""
+    try:
+        import inspect
+        params = inspect.signature(fn).parameters
+        if any(p.kind == p.VAR_KEYWORD for p in params.values()): return kw
+        return {k: v for k, v in kw.items() if k in params}
+    except (TypeError, ValueError):
+        return kw
+
+
 class _ScienceBackend:
     """What Claude Science's helper tools do inside Orbit: cheap workers in chats of their own (the same roster and rules as delegation), and the cluster watcher's view."""
     def _rows(self): return DELEG.roster(q.model_catalogue(), q.S, q.model_is_local, DELEG.cooling(q.ROOT))
@@ -4276,18 +4757,20 @@ class _ScienceBackend:
     # -- the person's own chats, Crew runs, shared projects and cluster models (what the bridge's action tools look at and do)
     def chats(self, query, project, limit, archived):
         rows = [r for r in q.session_list() if isinstance(r, dict) and r.get("id") and (archived or not r.get("archived"))]
-        rows = [r for r in rows if not str(r.get("title") or "").startswith(("↳ ", "↔ "))]                     # the helpers' own workers and conversations are not "the person's chats"
+        rows = [r for r in rows if not str(r.get("title") or "").startswith(("↳ ", "↔ ", "⇢ ")) and not r.get("run")]   # the helpers' own workers and conversations, and chats that belong to a server run, are not "the person's chats"
         if query: rows = [r for r in rows if query.lower() in str(r.get("title") or "").lower()]
         if project: rows = [r for r in rows if r.get("project") == project]
         rows.sort(key=lambda r: -(r.get("mtime") or 0))
         return [{"id": r["id"], "title": str(r.get("title") or "(untitled)"), "model": r.get("model"), "mtime": r.get("mtime"), "n": r.get("n", 0), "project": r.get("project")} for r in rows[:limit]]
 
     def chat_info(self, sid):
+        if _is_run_chat(sid): raise SBR.BridgeError(_RUN_CHAT_REFUSED)
         st = _chat_state(sid)
         if st is None: raise SBR.BridgeError("no such chat")
         return {"title": st.title or "(untitled)", "model": st.model, "folder": None}
 
     def chat_messages(self, sid, last):
+        if _is_run_chat(sid): raise SBR.BridgeError(_RUN_CHAT_REFUSED)
         st = _chat_state(sid)
         if st is None: raise SBR.BridgeError("no such chat")
         out = []
@@ -4319,6 +4802,7 @@ class _ScienceBackend:
     def act(self, name, args, app):
         """Do one thing the person said yes to. -> {"text": what to tell the app, "sid": a chat made or written to}."""
         if name == "chat_send":
+            if _is_run_chat(args["sid"]): raise SBR.BridgeError(_RUN_CHAT_REFUSED)
             st = _chat_state(args["sid"])
             if st is None: raise SBR.BridgeError("no such chat")
             _queue_add(st, f"[{app} via the Orbit helper] {args['text']}"); _drain()
@@ -4362,7 +4846,28 @@ class _ScienceBackend:
 
 
 _SCI_CFG = os.path.join(q.ROOT, "config", "science_bridge.json")
-SCIENCE = SBR.Bridge(_SCI_CFG, _ScienceBackend())
+
+
+def _delegate_to_run_backend(name):
+    def call(self, *a, **k):
+        be = _run_backend()
+        if be is None: raise SBR.BridgeError("unattended runs are not available here")
+        return getattr(be, name)(*a, **k)
+    call.__name__ = name
+    return call
+
+
+# the Backend interface of 7.7: the thirteen-plus run methods of the helper door go to one RunBackend
+for _n in (getattr(RUN_BACKEND_MOD, "RUN_BACKEND_METHODS", None) or ("run_hosts", "run_start", "run_list", "run_get", "run_read", "run_events", "run_send",
+                                                                     "run_stop", "run_extend", "run_stop_all", "run_sync", "run_counts", "run_paused", "run_login")):
+    setattr(_ScienceBackend, _n, _delegate_to_run_backend(_n))
+
+try:
+    import inspect as _inspect
+    _takes_policy = "policy" in _inspect.signature(SBR.Bridge.__init__).parameters
+except (TypeError, ValueError):
+    _takes_policy = False
+SCIENCE = SBR.Bridge(_SCI_CFG, _ScienceBackend(), policy=(POLICY if RUN_POLICY is not None else None)) if _takes_policy else SBR.Bridge(_SCI_CFG, _ScienceBackend())
 _SCI_SERVER = [None]
 
 
@@ -4395,7 +4900,7 @@ def _helper_relay_sync():
         rc = CRL.RelayClient(_relay_service(), SCIENCE.cfg["relay_id"], SCIENCE.cfg["relay_secret"], SCIENCE.cfg["port"], path_ok=CRL.HELPER_PATH_OK); rc.start(); _HELPER_RELAY[0] = rc
 
 
-def _science_helper_route(d):
+def _science_helper_route(d, via="ui"):
     """/api/sciencebridge: the helper door and its inbox (Settings > Helpers). ops: status | configure | inbox | decide | cancel | forget | thread_more | thread_end | test."""
     op = d.get("op") or "status"
     try:
@@ -4423,7 +4928,11 @@ def _science_helper_route(d):
         elif op == "inbox":
             jobs = SCIENCE.inbox()
             return 200, jdump({"jobs": jobs, "threads": SCIENCE.thread_list(), "stats": SCIENCE.stats(since=time.time() - 7 * 86400), "waiting": sum(1 for j in jobs if j["state"] == "waiting")})
-        elif op == "decide": return 200, jdump(SCIENCE.decide(d.get("job"), d.get("approve") is True))
+        elif op == "decide":
+            # the card the person saw (its hash), what they changed, what they acknowledged and whether to remember it (7.6); `via` is who is deciding
+            kw = {k: d[k] for k in ("card_hash", "overrides", "ack", "save_grant") if k in d}
+            kw["via"] = via
+            return 200, jdump(SCIENCE.decide(d.get("job"), d.get("approve") is True, **_decide_kwargs(SCIENCE.decide, kw)))
         elif op == "cancel": SCIENCE.cancel(d.get("job")); return 200, jdump({"ok": True})
         elif op == "forget": SCIENCE.forget(); return 200, jdump({"ok": True})
         elif op == "thread_more": SCIENCE.thread_more(d.get("thread")); return 200, jdump({"ok": True})
@@ -5476,7 +5985,7 @@ _PREF_SHAPES = {
     "helper_model": str, "auto_review": str, "verify_turns": str, "claude_account": str,
     "autonomy_mode": ("ask", "auto", "full"),
     "reasoning_effort": ("low", "medium", "high", "xhigh", "max"),
-    "delegation": bool, "no_fallback": bool,
+    "delegation": bool, "no_fallback": bool, "ultracode": bool,
 }
 
 def _checked_pref(key, value):
@@ -5640,7 +6149,7 @@ def _live_record_unlocked(st, k, p):
         if name and secs is not None:
             lv["status"] = f"running {name} · {int(secs) // 60}m {int(secs) % 60:02d}s" if secs >= 60 else f"running {name} · {int(secs)}s"
     elif k == "bgtask":
-        lv.setdefault("bgtasks", {})[str(p.get("id"))] = {k2: p.get(k2) for k2 in ("id", "kind", "description", "status")}
+        lv.setdefault("bgtasks", {})[str(p.get("id"))] = {k2: p.get(k2) for k2 in ("id", "kind", "description", "status", "agents", "phase")}
     elif k == "auto_approved":
         # so a tab that rejoins mid-answer still sees what ran
         # unattended, not just what is still waiting on it
@@ -5890,6 +6399,7 @@ def _claude_sync(sid):
     if it was continued there since, its new part is), unless it is running."""
     st = STATES.get(sid)
     if st is not None and st.lock.locked(): return
+    if _is_run_chat(sid): return          # a run's chat is filled from the server's transcript by Runs, never from a terminal session
     try:
         if q.CE.sync_session(sid) and st is not None:
             msgs, title = q.session_load(sid)
@@ -6553,7 +7063,9 @@ def _bow_out(grace=6.0):
     """Leave, whatever else is going on. Letting go of live sessions first is the
     polite thing, but a kept-alive Claude session that will not close used to leave
     the interface running on old code while the page said it had restarted -- which
-    looks exactly like new code that does not work. So the exit is armed first."""
+    looks exactly like new code that does not work. So the exit is armed first.
+
+    Server runs are deliberately not touched here: quitting or restarting Orbit leaves every run going on its server."""
     threading.Timer(grace, lambda: os._exit(0)).start()
     for step in (q.CE.close_live, q.CX.shutdown):
         try: step()
@@ -6620,6 +7132,8 @@ if __name__ == "__main__":
     q.UI_PORT = PORT
     q.CE.ON_SELFDRIVE = adopt_selfdriven
     q.CE.ON_BG_DONE = _bg_done
+    try: _runs_boot()            # server runs: the sync loop starts here, once, and is never stopped by a quit (the runs live on their servers)
+    except Exception as e: print(f"  ! server runs: {type(e).__name__}: {e}")
     _start_gateway()
     # remote Claude Code sessions: any a previous run left open end now; idle ones close
     try: q.CE.end_leftover_live()

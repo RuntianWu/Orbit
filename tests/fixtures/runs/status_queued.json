@@ -1,0 +1,449 @@
+{
+ "command": "status_queued",
+ "example": {
+  "data": {
+   "attention": [],
+   "backend": "local",
+   "children": [],
+   "context": {
+    "tokens": 0,
+    "window": 200000
+   },
+   "cost_usd": 0.0,
+   "ctl_done": [],
+   "cursor": {
+    "ctl_applied": 0,
+    "events_end": 123,
+    "events_oldest": 0,
+    "inbox_acked": 0,
+    "inbox_written": 0,
+    "notices_last_n": 1
+   },
+   "deadline_in_s": null,
+   "deadline_ts": null,
+   "exit_reason": null,
+   "files": [],
+   "files_changed": 0,
+   "finish_reason": null,
+   "has_report": false,
+   "hb_age_s": null,
+   "id": "r_00000001",
+   "job_id": null,
+   "label": "test run",
+   "last_text": "",
+   "limits": {
+    "five_hour": null,
+    "seven_day": null,
+    "wait_until": null
+   },
+   "login": {
+    "expires_at": null,
+    "logged_in": null
+   },
+   "model": "sonnet",
+   "node": null,
+   "origin": {
+    "app": "",
+    "chat_sid": "",
+    "client": "",
+    "instance": "",
+    "kind": "you",
+    "thread": ""
+   },
+   "parent": null,
+   "parked": [],
+   "permission_mode": "acceptEdits",
+   "policy": {
+    "approval": {
+     "on_timeout": "deny",
+     "policy": "park",
+     "question_timeout_s": 900,
+     "rules_run": [],
+     "rules_user": [],
+     "timeout_s": 1800
+    },
+    "budgets": {
+     "max_cost_usd": null,
+     "max_crashes_30m": 5,
+     "max_hangs": 3,
+     "max_turns": 400,
+     "spend_alert_usd": 0
+    },
+    "deadline": {
+     "grace_s": 600,
+     "login_wait_s": null,
+     "max_queue_wait_s": 172800,
+     "warn_at_s": [
+      1800
+     ]
+    },
+    "drive": {
+     "done_criteria": "",
+     "goal": "@fake:[{\"say\":\"golden run\"}]",
+     "redrive": {
+      "max_per_hour": 30,
+      "max_unproductive": 2,
+      "min_gap_s": 15,
+      "prompt": null
+     },
+     "schedule": {
+      "catch_up": "skip",
+      "every_s": null,
+      "max_fires": null,
+      "prompt": ""
+     }
+    },
+    "effort": null,
+    "limit_policy": {
+     "on_limit": "wait",
+     "on_limit_beyond_deadline": "expire",
+     "release_after_s": 7200,
+     "reserve_five_hour": 0.85,
+     "transient_max_attempts": 12
+    },
+    "mode": "interactive",
+    "model": "sonnet",
+    "notify": {
+     "ntfy": false,
+     "on": [
+      "approval",
+      "question",
+      "needs_login",
+      "completed",
+      "failed",
+      "expired",
+      "attention"
+     ],
+     "private": true
+    },
+    "paused": false,
+    "permission_mode": "acceptEdits",
+    "plan_first": {
+     "then": null
+    },
+    "retain": {
+     "event_clip_kb": 256,
+     "events_mb": 200
+    },
+    "rev": 1,
+    "v": 1
+   },
+   "queue_wait_left_s": 172799.8,
+   "rev": 1,
+   "segment": 0,
+   "session_id": "00000000-0000-4000-8000-000000000001",
+   "since": 1795622322.531,
+   "state": "queued",
+   "substate": null,
+   "terminal": false,
+   "tools": 0,
+   "turns": 0
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.attention": [
+   "array"
+  ],
+  ".data.backend": [
+   "str"
+  ],
+  ".data.children": [
+   "array"
+  ],
+  ".data.context.tokens": [
+   "number"
+  ],
+  ".data.context.window": [
+   "number"
+  ],
+  ".data.cost_usd": [
+   "number"
+  ],
+  ".data.ctl_done": [
+   "array"
+  ],
+  ".data.cursor.ctl_applied": [
+   "number"
+  ],
+  ".data.cursor.events_end": [
+   "number"
+  ],
+  ".data.cursor.events_oldest": [
+   "number"
+  ],
+  ".data.cursor.inbox_acked": [
+   "number"
+  ],
+  ".data.cursor.inbox_written": [
+   "number"
+  ],
+  ".data.cursor.notices_last_n": [
+   "number"
+  ],
+  ".data.deadline_in_s": [
+   "null"
+  ],
+  ".data.deadline_ts": [
+   "null"
+  ],
+  ".data.exit_reason": [
+   "null"
+  ],
+  ".data.files": [
+   "array"
+  ],
+  ".data.files_changed": [
+   "number"
+  ],
+  ".data.finish_reason": [
+   "null"
+  ],
+  ".data.has_report": [
+   "bool"
+  ],
+  ".data.hb_age_s": [
+   "null"
+  ],
+  ".data.id": [
+   "str"
+  ],
+  ".data.job_id": [
+   "null"
+  ],
+  ".data.label": [
+   "str"
+  ],
+  ".data.last_text": [
+   "str"
+  ],
+  ".data.limits.five_hour": [
+   "null"
+  ],
+  ".data.limits.seven_day": [
+   "null"
+  ],
+  ".data.limits.wait_until": [
+   "null"
+  ],
+  ".data.login.expires_at": [
+   "null"
+  ],
+  ".data.login.logged_in": [
+   "null"
+  ],
+  ".data.model": [
+   "str"
+  ],
+  ".data.node": [
+   "null"
+  ],
+  ".data.origin.app": [
+   "str"
+  ],
+  ".data.origin.chat_sid": [
+   "str"
+  ],
+  ".data.origin.client": [
+   "str"
+  ],
+  ".data.origin.instance": [
+   "str"
+  ],
+  ".data.origin.kind": [
+   "str"
+  ],
+  ".data.origin.thread": [
+   "str"
+  ],
+  ".data.parent": [
+   "null"
+  ],
+  ".data.parked": [
+   "array"
+  ],
+  ".data.permission_mode": [
+   "str"
+  ],
+  ".data.policy.approval.on_timeout": [
+   "str"
+  ],
+  ".data.policy.approval.policy": [
+   "str"
+  ],
+  ".data.policy.approval.question_timeout_s": [
+   "number"
+  ],
+  ".data.policy.approval.rules_run": [
+   "array"
+  ],
+  ".data.policy.approval.rules_user": [
+   "array"
+  ],
+  ".data.policy.approval.timeout_s": [
+   "number"
+  ],
+  ".data.policy.budgets.max_cost_usd": [
+   "null"
+  ],
+  ".data.policy.budgets.max_crashes_30m": [
+   "number"
+  ],
+  ".data.policy.budgets.max_hangs": [
+   "number"
+  ],
+  ".data.policy.budgets.max_turns": [
+   "number"
+  ],
+  ".data.policy.budgets.spend_alert_usd": [
+   "number"
+  ],
+  ".data.policy.deadline.grace_s": [
+   "number"
+  ],
+  ".data.policy.deadline.login_wait_s": [
+   "null"
+  ],
+  ".data.policy.deadline.max_queue_wait_s": [
+   "number"
+  ],
+  ".data.policy.deadline.warn_at_s": [
+   "array"
+  ],
+  ".data.policy.deadline.warn_at_s[]": [
+   "number"
+  ],
+  ".data.policy.drive.done_criteria": [
+   "str"
+  ],
+  ".data.policy.drive.goal": [
+   "str"
+  ],
+  ".data.policy.drive.redrive.max_per_hour": [
+   "number"
+  ],
+  ".data.policy.drive.redrive.max_unproductive": [
+   "number"
+  ],
+  ".data.policy.drive.redrive.min_gap_s": [
+   "number"
+  ],
+  ".data.policy.drive.redrive.prompt": [
+   "null"
+  ],
+  ".data.policy.drive.schedule.catch_up": [
+   "str"
+  ],
+  ".data.policy.drive.schedule.every_s": [
+   "null"
+  ],
+  ".data.policy.drive.schedule.max_fires": [
+   "null"
+  ],
+  ".data.policy.drive.schedule.prompt": [
+   "str"
+  ],
+  ".data.policy.effort": [
+   "null"
+  ],
+  ".data.policy.limit_policy.on_limit": [
+   "str"
+  ],
+  ".data.policy.limit_policy.on_limit_beyond_deadline": [
+   "str"
+  ],
+  ".data.policy.limit_policy.release_after_s": [
+   "number"
+  ],
+  ".data.policy.limit_policy.reserve_five_hour": [
+   "number"
+  ],
+  ".data.policy.limit_policy.transient_max_attempts": [
+   "number"
+  ],
+  ".data.policy.mode": [
+   "str"
+  ],
+  ".data.policy.model": [
+   "str"
+  ],
+  ".data.policy.notify.ntfy": [
+   "bool"
+  ],
+  ".data.policy.notify.on": [
+   "array"
+  ],
+  ".data.policy.notify.on[]": [
+   "str"
+  ],
+  ".data.policy.notify.private": [
+   "bool"
+  ],
+  ".data.policy.paused": [
+   "bool"
+  ],
+  ".data.policy.permission_mode": [
+   "str"
+  ],
+  ".data.policy.plan_first.then": [
+   "null"
+  ],
+  ".data.policy.retain.event_clip_kb": [
+   "number"
+  ],
+  ".data.policy.retain.events_mb": [
+   "number"
+  ],
+  ".data.policy.rev": [
+   "number"
+  ],
+  ".data.policy.v": [
+   "number"
+  ],
+  ".data.queue_wait_left_s": [
+   "number"
+  ],
+  ".data.rev": [
+   "number"
+  ],
+  ".data.segment": [
+   "number"
+  ],
+  ".data.session_id": [
+   "str"
+  ],
+  ".data.since": [
+   "number"
+  ],
+  ".data.state": [
+   "str"
+  ],
+  ".data.substate": [
+   "null"
+  ],
+  ".data.terminal": [
+   "bool"
+  ],
+  ".data.tools": [
+   "number"
+  ],
+  ".data.turns": [
+   "number"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

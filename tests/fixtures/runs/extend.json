@@ -1,0 +1,37 @@
+{
+ "command": "extend",
+ "example": {
+  "data": {
+   "applied": true,
+   "ctl_id": "o_576baf9c2b",
+   "deadline_in_s": 209.5
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.applied": [
+   "bool"
+  ],
+  ".data.ctl_id": [
+   "str"
+  ],
+  ".data.deadline_in_s": [
+   "number"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

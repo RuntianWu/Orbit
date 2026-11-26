@@ -1,0 +1,133 @@
+{
+ "command": "report",
+ "example": {
+  "data": {
+   "report_md": "# Report\n\n(built automatically: the run wrote no report)\n\n## Done\n\ngolden run\nok: hello\n\n## Verified\n\n(nothing: the runner cannot verify the work)\n\n## Remaining\n\n(unknown)\n\n## Files\n\n(no files were recorded)\n",
+   "result": {
+    "artifacts": [],
+    "attention": [
+     {
+      "count": 1,
+      "kind": "no_report",
+      "since": 1795622324.499
+     }
+    ],
+    "children": [],
+    "cost_usd": 0.02,
+    "duration_s": 1.7,
+    "exit_reason": null,
+    "finish_reason": "user_stop",
+    "finished": 1795622324.499,
+    "id": "r_00000001",
+    "report_md": "report.md",
+    "report_source": "fallback",
+    "resume_hint": null,
+    "sessions": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "reason": "initial",
+      "transcript": "/shared/example/orbit_home/claude/projects/-shared-example-work/00000000-0000-4000-8000-000000000001.jsonl"
+     }
+    ],
+    "state": "stopped",
+    "summary": "ok: hello",
+    "turns": 2,
+    "v": 1
+   },
+   "truncated": false
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.report_md": [
+   "str"
+  ],
+  ".data.result.artifacts": [
+   "array"
+  ],
+  ".data.result.attention": [
+   "array"
+  ],
+  ".data.result.attention[].count": [
+   "number"
+  ],
+  ".data.result.attention[].kind": [
+   "str"
+  ],
+  ".data.result.attention[].since": [
+   "number"
+  ],
+  ".data.result.children": [
+   "array"
+  ],
+  ".data.result.cost_usd": [
+   "number"
+  ],
+  ".data.result.duration_s": [
+   "number"
+  ],
+  ".data.result.exit_reason": [
+   "null"
+  ],
+  ".data.result.finish_reason": [
+   "str"
+  ],
+  ".data.result.finished": [
+   "number"
+  ],
+  ".data.result.id": [
+   "str"
+  ],
+  ".data.result.report_md": [
+   "str"
+  ],
+  ".data.result.report_source": [
+   "str"
+  ],
+  ".data.result.resume_hint": [
+   "null"
+  ],
+  ".data.result.sessions": [
+   "array"
+  ],
+  ".data.result.sessions[].id": [
+   "str"
+  ],
+  ".data.result.sessions[].reason": [
+   "str"
+  ],
+  ".data.result.sessions[].transcript": [
+   "str"
+  ],
+  ".data.result.state": [
+   "str"
+  ],
+  ".data.result.summary": [
+   "str"
+  ],
+  ".data.result.turns": [
+   "number"
+  ],
+  ".data.result.v": [
+   "number"
+  ],
+  ".data.truncated": [
+   "bool"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

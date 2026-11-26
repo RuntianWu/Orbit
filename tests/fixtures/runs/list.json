@@ -1,0 +1,357 @@
+{
+ "command": "list",
+ "example": {
+  "data": {
+   "host": {
+    "disk_free_mb": 146718,
+    "load": 18.46,
+    "now": 1795622323.2,
+    "quota_note": "",
+    "runs_active": 1
+   },
+   "notices": {
+    "r_00000001": {
+     "gap": false,
+     "items": [
+      {
+       "data": {
+        "from": "none",
+        "id": "T01",
+        "to": "queued"
+       },
+       "kind": "state",
+       "level": "info",
+       "n": 1,
+       "text": "none -> queued",
+       "ts": 1795622322.532
+      },
+      {
+       "data": {
+        "from": "queued",
+        "id": "T02",
+        "to": "starting"
+       },
+       "kind": "state",
+       "level": "info",
+       "n": 2,
+       "text": "queued -> starting",
+       "ts": 1795622322.836
+      },
+      {
+       "data": {
+        "from": "starting",
+        "id": "T07",
+        "to": "running"
+       },
+       "kind": "state",
+       "level": "info",
+       "n": 3,
+       "text": "starting -> running",
+       "ts": 1795622322.932
+      },
+      {
+       "data": {
+        "from": "running",
+        "id": "T13",
+        "to": "idle"
+       },
+       "kind": "state",
+       "level": "info",
+       "n": 4,
+       "text": "running -> idle",
+       "ts": 1795622322.933
+      }
+     ],
+     "more": false,
+     "next_n": 4
+    }
+   },
+   "runs": [
+    {
+     "attention": [],
+     "backend": "local",
+     "children": [],
+     "context": {
+      "tokens": 10,
+      "window": 200000
+     },
+     "cost_usd": 0.01,
+     "ctl_done": [],
+     "cursor": {
+      "ctl_applied": 0,
+      "events_end": 2435,
+      "events_oldest": 0,
+      "inbox_acked": 0,
+      "inbox_written": 0,
+      "notices_last_n": 4
+     },
+     "deadline_in_s": 179.6,
+     "deadline_ts": 1795622502.832,
+     "exit_reason": null,
+     "files_changed": 0,
+     "finish_reason": null,
+     "has_report": false,
+     "hb_age_s": 0.4,
+     "id": "r_00000001",
+     "job_id": null,
+     "label": "test run",
+     "last_text": "golden run",
+     "limits": {
+      "five_hour": null,
+      "seven_day": null,
+      "wait_until": null
+     },
+     "login": {
+      "expires_at": null,
+      "logged_in": true
+     },
+     "model": "sonnet",
+     "node": "example-host",
+     "origin": {
+      "app": "",
+      "chat_sid": "",
+      "client": "",
+      "instance": "",
+      "kind": "you",
+      "thread": ""
+     },
+     "parent": null,
+     "parked": [],
+     "permission_mode": "acceptEdits",
+     "queue_wait_left_s": null,
+     "rev": 5,
+     "segment": 0,
+     "session_id": "00000000-0000-4000-8000-000000000001",
+     "since": 1795622322.932,
+     "state": "idle",
+     "substate": null,
+     "terminal": false,
+     "tools": 0,
+     "turns": 1
+    }
+   ]
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.host.disk_free_mb": [
+   "number"
+  ],
+  ".data.host.load": [
+   "number"
+  ],
+  ".data.host.now": [
+   "number"
+  ],
+  ".data.host.quota_note": [
+   "str"
+  ],
+  ".data.host.runs_active": [
+   "number"
+  ],
+  ".data.notices.<id>.gap": [
+   "bool"
+  ],
+  ".data.notices.<id>.items": [
+   "array"
+  ],
+  ".data.notices.<id>.items[].data.from": [
+   "str"
+  ],
+  ".data.notices.<id>.items[].data.id": [
+   "str"
+  ],
+  ".data.notices.<id>.items[].data.to": [
+   "str"
+  ],
+  ".data.notices.<id>.items[].kind": [
+   "str"
+  ],
+  ".data.notices.<id>.items[].level": [
+   "str"
+  ],
+  ".data.notices.<id>.items[].n": [
+   "number"
+  ],
+  ".data.notices.<id>.items[].text": [
+   "str"
+  ],
+  ".data.notices.<id>.items[].ts": [
+   "number"
+  ],
+  ".data.notices.<id>.more": [
+   "bool"
+  ],
+  ".data.notices.<id>.next_n": [
+   "number"
+  ],
+  ".data.runs": [
+   "array"
+  ],
+  ".data.runs[].attention": [
+   "array"
+  ],
+  ".data.runs[].backend": [
+   "str"
+  ],
+  ".data.runs[].children": [
+   "array"
+  ],
+  ".data.runs[].context.tokens": [
+   "number"
+  ],
+  ".data.runs[].context.window": [
+   "number"
+  ],
+  ".data.runs[].cost_usd": [
+   "number"
+  ],
+  ".data.runs[].ctl_done": [
+   "array"
+  ],
+  ".data.runs[].cursor.ctl_applied": [
+   "number"
+  ],
+  ".data.runs[].cursor.events_end": [
+   "number"
+  ],
+  ".data.runs[].cursor.events_oldest": [
+   "number"
+  ],
+  ".data.runs[].cursor.inbox_acked": [
+   "number"
+  ],
+  ".data.runs[].cursor.inbox_written": [
+   "number"
+  ],
+  ".data.runs[].cursor.notices_last_n": [
+   "number"
+  ],
+  ".data.runs[].deadline_in_s": [
+   "number"
+  ],
+  ".data.runs[].deadline_ts": [
+   "number"
+  ],
+  ".data.runs[].exit_reason": [
+   "null"
+  ],
+  ".data.runs[].files_changed": [
+   "number"
+  ],
+  ".data.runs[].finish_reason": [
+   "null"
+  ],
+  ".data.runs[].has_report": [
+   "bool"
+  ],
+  ".data.runs[].hb_age_s": [
+   "number"
+  ],
+  ".data.runs[].id": [
+   "str"
+  ],
+  ".data.runs[].job_id": [
+   "null"
+  ],
+  ".data.runs[].label": [
+   "str"
+  ],
+  ".data.runs[].last_text": [
+   "str"
+  ],
+  ".data.runs[].limits.five_hour": [
+   "null"
+  ],
+  ".data.runs[].limits.seven_day": [
+   "null"
+  ],
+  ".data.runs[].limits.wait_until": [
+   "null"
+  ],
+  ".data.runs[].login.expires_at": [
+   "null"
+  ],
+  ".data.runs[].login.logged_in": [
+   "bool"
+  ],
+  ".data.runs[].model": [
+   "str"
+  ],
+  ".data.runs[].node": [
+   "str"
+  ],
+  ".data.runs[].origin.app": [
+   "str"
+  ],
+  ".data.runs[].origin.chat_sid": [
+   "str"
+  ],
+  ".data.runs[].origin.client": [
+   "str"
+  ],
+  ".data.runs[].origin.instance": [
+   "str"
+  ],
+  ".data.runs[].origin.kind": [
+   "str"
+  ],
+  ".data.runs[].origin.thread": [
+   "str"
+  ],
+  ".data.runs[].parent": [
+   "null"
+  ],
+  ".data.runs[].parked": [
+   "array"
+  ],
+  ".data.runs[].permission_mode": [
+   "str"
+  ],
+  ".data.runs[].queue_wait_left_s": [
+   "null"
+  ],
+  ".data.runs[].rev": [
+   "number"
+  ],
+  ".data.runs[].segment": [
+   "number"
+  ],
+  ".data.runs[].session_id": [
+   "str"
+  ],
+  ".data.runs[].since": [
+   "number"
+  ],
+  ".data.runs[].state": [
+   "str"
+  ],
+  ".data.runs[].substate": [
+   "null"
+  ],
+  ".data.runs[].terminal": [
+   "bool"
+  ],
+  ".data.runs[].tools": [
+   "number"
+  ],
+  ".data.runs[].turns": [
+   "number"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

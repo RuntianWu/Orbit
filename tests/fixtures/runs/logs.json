@@ -1,0 +1,34 @@
+{
+ "command": "logs",
+ "example": {
+  "data": {
+   "lines": [
+    "supervisor start: run r_00000001 pid 4242 host example-host job none"
+   ]
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.lines": [
+   "array"
+  ],
+  ".data.lines[]": [
+   "str"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

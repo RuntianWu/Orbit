@@ -53,12 +53,12 @@ DEFAULTS = {
     # the plugins' hooks still run -- context-mode's then send web fetches to tools that
     # are not there -- so "standard" loads them all.
     "mcp_servers": ["*"],
-    # launcher: tools that cannot work on a local model (WebSearch needs Anthropic's
-    # servers) or that a local chat has no use for
-    "disallowed_tools": ["WebSearch", "Workflow", "ScheduleWakeup", "CronCreate", "CronDelete",
-                         "CronList", "EnterWorktree", "ExitWorktree", "ReportFindings",
-                         "SendMessage", "RemoteTrigger", "ListMcpResourcesTool",
-                         "ReadMcpResourceTool", "ReadMcpResourceDirTool"],
+    # launcher: tools denied on a chat that runs on a local model. Only WebSearch: it is answered by
+    # Anthropic's servers, which a local model does not reach. Everything else Claude Code has (Workflow
+    # and ultracode, scheduled wake-ups and cron jobs, worktrees, SendMessage, MCP resources...) is
+    # allowed -- it works the same there, it is only slower on a small model -- and a tool that cannot
+    # run says so itself. Add names here to take more away.
+    "disallowed_tools": ["WebSearch"],
     # launcher: in easy mode, the only MCP servers started. [] = none of them, which is
     # the point: each one's tools are in every request whether they are called or not.
     "easy_mcp": [],
@@ -130,6 +130,13 @@ def easy_mode(sid=None):
     """One switch for both engines: Orbit's own agent and Claude Code. Per chat, so a
     chat on a small model keeps it on while the one next to it does not."""
     try: return bool(Q.chat_setting("easy_mode", sid))
+    except Exception: return False
+
+
+def ultracode_on(sid=None):
+    """Claude Code's standing ultracode switch (every task goes through the Workflow tool), per chat
+    and off until the chat turns it on."""
+    try: return bool(Q.chat_setting("ultracode", sid))
     except Exception: return False
 
 
@@ -651,6 +658,33 @@ def _run_effort(prefs, sid):
     return g if g in ("high", "xhigh", "max") else None
 
 
+def denied_tools(c, kind, sid=None):
+    """The Claude Code tools this chat is not given (--disallowedTools)."""
+    dis = [t for t in (c.get("disallowed_tools") if kind == "local" else
+                       [] if kind == "subscription" else c.get("provider_disallowed_tools", ["WebSearch"])) or [] if t]
+    if easy_mode(sid):
+        # keep a few, deny the rest -- but only names Claude Code has said it has, so a
+        # tool it has never heard of cannot stop the run
+        # this chat's own list of Claude Code tools to keep, if it set one. Its name is
+        # not "easy_tools": that one holds Orbit's own tool names, which mean nothing here
+        try: mine = Q.chat_setting("claude_easy_tools", sid)
+        except Exception: mine = None
+        keep = {str(t) for t in (mine or c.get("easy_tools") or []) if t}
+        # ultracode runs on the Workflow tool, so a chat that asked for it keeps it
+        if ultracode_on(sid): keep.add("Workflow")
+        dis = sorted(set(dis) | {t for t in known_tools() if t not in keep})
+    return dis
+
+
+def model_kind(spec):
+    """"subscription", "local" or "provider" for a model, as run_turn works it out from the
+    run's target -- without the account lookup a real target does."""
+    pc = (spec or {}).get("provider_cfg") or {}
+    if (spec or {}).get("provider") == "harness" and pc.get("subscription"): return "subscription"
+    if (spec or {}).get("provider") != "harness" or pc.get("local"): return "local"
+    return "provider"
+
+
 def build_argv(c, *, session_id=None, resume=False, read_only=False, effort=None, mode=None,
                settings_path=None, mcp_path=None, append=None, sdk=True, add_dirs=None, model=None,
                kind="local", remote=False, sid=None, bridge=False, temp=False, **_):
@@ -709,17 +743,7 @@ def build_argv(c, *, session_id=None, resume=False, read_only=False, effort=None
     # Wanting Claude's own setting is still expressible: it is the empty mode.
     if mode in PERMISSION_MODES:
         argv += ["--permission-mode", mode]
-    dis = [t for t in (c.get("disallowed_tools") if kind == "local" else
-                       [] if kind == "subscription" else c.get("provider_disallowed_tools", ["WebSearch"])) or [] if t]
-    if easy_mode(sid):
-        # keep a few, deny the rest -- but only names Claude Code has said it has, so a
-        # tool it has never heard of cannot stop the run
-        # this chat's own list of Claude Code tools to keep, if it set one. Its name is
-        # not "easy_tools": that one holds Orbit's own tool names, which mean nothing here
-        try: mine = Q.chat_setting("claude_easy_tools", sid)
-        except Exception: mine = None
-        keep = {str(t) for t in (mine or c.get("easy_tools") or []) if t}
-        dis = sorted(set(dis) | {t for t in known_tools() if t not in keep})
+    dis = denied_tools(c, kind, sid)
     if dis: argv += ["--disallowedTools", *dis]
     if settings_path: argv += ["--settings", settings_path]
     if mcp_path:
@@ -832,6 +856,15 @@ def launcher_files(c, tag, skills=None, extra_servers=None, sid=None, temp=False
     if c.get("thinking_summaries", True): settings["showThinkingSummaries"] = True
     if c.get("sandbox"): settings["sandbox"] = {"enabled": True, "autoAllowBashIfSandboxed": True}
     if temp: settings["disableAllHooks"] = True        # plugin hooks (memory tools, loggers) would record the chat
+    # a standing ultracode, for every kind of chat; a chat that turned it off says false, so the user's own
+    # Claude settings cannot switch it back on. The file's text is not part of the process signature, so
+    # toggling it does not restart a kept process: the switch also goes to it live (apply_ultracode). Two
+    # cases do change the signature, and the next message then restarts the process: easy mode (the
+    # --disallowedTools list gains or loses Workflow, see denied_tools) and a chat whose settings file
+    # exists only because of this key (--settings appears or goes).
+    if sid:
+        if ultracode_on(sid): settings["ultracode"] = True
+        elif chat_prefs(sid).get("ultracode") is False: settings["ultracode"] = False
     # A plugin's hooks expect that plugin's MCP tools to be there. Easy mode takes the
     # servers away, so the hooks go with them rather than firing at tools that are gone.
     if easy_mode(sid) or c.get("hooks") in (False, "off"):
@@ -989,6 +1022,8 @@ def orbit_view(tool, inp):
         return "edit_file", a
     if tool == "NotebookEdit":
         return "edit_file", {"path": inp.get("notebook_path", "")}
+    if tool == "Workflow":
+        return tool, workflow_view(inp)       # the risk rules read every argument: a script's strings are not commands
     return tool, inp
 
 
@@ -1127,7 +1162,7 @@ def decide(tool, inp, ctx, req=None):
             or (mode == "full" and not Q._never_auto(fn, reason)) \
             or (mode == "auto" and Q._auto_approvable(fn, args, reason))
         if auto:
-            ctx["emit"]("auto_approved", {"name": tool, "args": inp, "reason": reason,
+            ctx["emit"]("auto_approved", {"name": tool, "args": args if tool == "Workflow" else inp, "reason": reason,
                                           "rule": (by_rule.get("note") or by_rule.get("pattern")) if by_rule else None})
             Q.LOG_SAFETY(tool, args, "auto-approved", reason)
             return True, "", inp, None
@@ -1143,7 +1178,7 @@ def decide(tool, inp, ctx, req=None):
         if mode in ("auto", "full") and Q.review_model() and not Q._never_auto(fn, reason):
             ok, why = Q.review_action(fn, args, reason)
             if ok:
-                ctx["emit"]("auto_approved", {"name": tool, "args": inp,
+                ctx["emit"]("auto_approved", {"name": tool, "args": args if tool == "Workflow" else inp,
                                               "reason": f"{reason} — reviewed: {why}", "rule": None})
                 Q.LOG_SAFETY(tool, args, "reviewed", f"{reason} -> allowed: {why}")
                 return True, "", inp, None
@@ -1158,7 +1193,10 @@ def decide(tool, inp, ctx, req=None):
                             for r in sg.get("rules") or []] +
                            ["mode:" + sg["mode"] for sg in req.get("permission_suggestions") or []
                             if sg.get("type") == "setMode" and sg.get("mode")]}
-    said = _call_approve(approve, fn, args, reason, info)
+    card = args
+    preview = workflow_preview(inp) if tool == "Workflow" else None
+    if preview: card = {**args, "script_preview": preview}
+    said = _call_approve(approve, fn, card, reason, info)
     if isinstance(said, dict):
         ok, note, always = bool(said.get("allow")), (said.get("note") or "").strip(), said.get("always")
         pat = said.get("pattern") or pattern
@@ -1236,12 +1274,16 @@ RUNS = {}            # Orbit chat id -> the Claude Code process answering in it
 BG_TASKS = {}        # orbit sid -> {task id: {"id", "kind", "description", "status", "since", "ended", "summary"}}
 _BG_LOCK = threading.Lock()
 
+BG_ALIVE = ("running", "pending", "paused")    # a resumed workflow is registered paused: still there, not ended
+
 ON_BG_DONE = None       # set by the server: called with (chat id, record) when a background task finishes
 
 
 def bg_task(sid, tid, **kw):
-    """Record or update one background task of a chat; returns its record."""
+    """Record or update one background task of a chat; returns its record. progress=True marks an update
+    that comes from a task_progress event."""
     if not tid: return None
+    progress = kw.pop("progress", False)
     with _BG_LOCK:
         tasks = BG_TASKS.setdefault(sid or "_", {})
         # one task, two names (the id in the tool's result, the id in Claude's task events):
@@ -1251,10 +1293,13 @@ def bg_task(sid, tid, **kw):
             if same: tid = same
         rec = tasks.setdefault(str(tid), {"id": str(tid), "kind": "task", "description": "",
                                           "status": "running", "since": time.time(), "ended": None})
+        # a workflow's progress events carry its latest agent's label as their description: the
+        # workflow keeps the one it was launched with
+        if progress and (kw.get("kind") or rec["kind"]) == "workflow": kw.pop("description", None)
         rec.update({k: v for k, v in kw.items() if v not in (None, "")})
         rec["seen"] = time.time()
         just_ended = False
-        if rec["status"] not in ("running", "pending") and not rec.get("ended"):
+        if rec["status"] not in BG_ALIVE and not rec.get("ended"):
             rec["ended"] = time.time(); just_ended = True
         # finished ones are kept a while so the list can say how they ended
         for k in [k for k, v in tasks.items() if v.get("ended") and time.time() - v["ended"] > 1800]:
@@ -1268,8 +1313,24 @@ def bg_task(sid, tid, **kw):
 STALE_TASK_S = 25       # how long a task may go unheard-of, with no Claude Code there, before it is written off
 
 
+RUN_BOUND = None       # optional hook: fn(sid) -> bool, for a chat that belongs to a server run (docs/UNATTENDED.md 5.10)
+
+
+def run_bound(sid):
+    """A chat that belongs to a server run (its file says so). Its Claude Code lives on the server and is supervised
+    there: nothing here may start, adopt, reconcile, close or wait for one on this chat's behalf."""
+    if not sid: return False
+    hook = RUN_BOUND
+    try:
+        if hook is not None: return bool(hook(sid))
+        return bool(Q.chat_fields(sid).get("run"))
+    except Exception:
+        return False
+
+
 def _claude_alive(sid):
     if sid in RUNS: return True
+    if run_bound(sid): return True          # the run's Claude is on the server, not a process of ours that could have died
     live = LIVE.get(sid)
     try: return bool(live and live["proc"].poll() is None)
     except Exception: return False
@@ -1282,9 +1343,9 @@ def _reconcile_tasks(sid=None):
     now = time.time()
     with _BG_LOCK:
         for k, tasks in BG_TASKS.items():
-            if sid not in (None, k) or _claude_alive(k): continue
+            if sid not in (None, k) or _claude_alive(k) or run_bound(k): continue     # a run chat's tasks are the server's to report
             for r in tasks.values():
-                if r.get("status") in ("running", "pending") and now - (r.get("seen") or r.get("since") or 0) > STALE_TASK_S:
+                if r.get("status") in BG_ALIVE and now - (r.get("seen") or r.get("since") or 0) > STALE_TASK_S:
                     r.update(status="stopped", ended=now, note="its Claude Code was no longer running")
 
 
@@ -1296,15 +1357,16 @@ def bg_tasks(sid=None):
     return sorted(rows, key=lambda r: -(r.get("since") or 0))
 
 def bg_running(sid):
+    if run_bound(sid): return False         # work on a server never holds up a restart here
     _reconcile_tasks(sid)
     with _BG_LOCK:
-        return any(r["status"] in ("running", "pending") for r in (BG_TASKS.get(sid) or {}).values())
+        return any(r["status"] in BG_ALIVE for r in (BG_TASKS.get(sid) or {}).values())
 
 def bg_ended(sid, why="ended"):
     """The Claude process of a chat is gone: its background tasks went with it."""
     with _BG_LOCK:
         for r in (BG_TASKS.get(sid) or {}).values():
-            if r["status"] in ("running", "pending"):
+            if r["status"] in BG_ALIVE:
                 r.update(status=why, ended=time.time())
 
 def _brief_args(inp):
@@ -1315,6 +1377,80 @@ def _brief_args(inp):
         v = (inp or {}).get(k)
         if v not in (None, ""): out[k] = str(v)[:200]
     return out
+
+_WF_META = re.compile(r"\bmeta\s*=\s*\{(.{0,2000})", re.S)
+_WF_NAME = re.compile(r"""(?<![\w$])(['"`]?)name\1\s*:\s*(['"`])([^'"`\n]{1,80})\2""")
+
+def workflow_view(inp, workflow_name=None):
+    """A Workflow tool call as the chat shows, saves and risk-checks it: which workflow, and what it
+    was handed, but never the script -- 6 to 30 thousand characters of JavaScript the model wrote for
+    Claude Code to run, which Orbit has no use for and which would otherwise sit in every saved chat,
+    every live buffer and every approval card. The name is the call's own, else the one the script
+    declares in `export const meta = {name: ...}`, else the name Claude Code gave the run."""
+    inp = inp if isinstance(inp, dict) else {}
+    script = inp.get("script")
+    declared = None
+    if isinstance(script, str):
+        m = _WF_META.search(script)
+        # the workflow's own name, not a phase's: phases come after it, and have names of their own
+        head = m.group(1).split("phases", 1)[0] if m else ""
+        k = _WF_NAME.search(head)
+        declared = k.group(3) if k else None
+    out = {"name": str(inp.get("name") or declared or workflow_name or "workflow")[:80]}
+    if isinstance(script, str):
+        n = len(script.splitlines())
+        out["script"] = f"({n} line{'' if n == 1 else 's'} of JavaScript)"
+    if isinstance(inp.get("scriptPath"), str) and inp["scriptPath"]: out["scriptPath"] = inp["scriptPath"][:500]
+    args = inp.get("args")
+    if args not in (None, "", {}, []):
+        out["args"] = (args if isinstance(args, str) else json.dumps(args, default=str))[:300]
+    run_id = inp.get("runId") or inp.get("resumeFromRunId")
+    if isinstance(run_id, str) and run_id: out["runId"] = run_id[:80]
+    return out
+
+
+def _phase_title(entry):
+    """A workflow_phase entry names its phase as "title" (Claude Code's own shape); "phaseTitle" is what its agent entries use."""
+    return entry.get("title") or entry.get("phaseTitle")
+
+
+def workflow_preview(inp):
+    """The head of a Workflow call's script, for the approval card only -- so the person approving a run
+    sees something of what it will do, not just a name. Never part of workflow_view: the chat, the
+    events, the safety log and the risk rules do not get it."""
+    script = inp.get("script") if isinstance(inp, dict) else None
+    if not isinstance(script, str) or not script.strip(): return None
+    lines = script.splitlines()
+    head = "\n".join(lines[:12])
+    if len(lines) > 12 or len(head) > 900: head = head[:899].rstrip() + "…"
+    return head
+
+
+def _workflow_progress(ev):
+    """How far a workflow has got, from the entries in its task_progress event: {"agents": how many
+    agents it has started, "phase": the latest phase's title}, only what the event says."""
+    items = [x for x in (ev.get("workflow_progress") or []) if isinstance(x, dict)]
+    if not items: return {}
+    out = {"agents": sum(1 for x in items if x.get("type") == "workflow_agent")}
+    titles = [_phase_title(x) for x in items if x.get("type") == "workflow_phase" and _phase_title(x)]
+    if titles: out["phase"] = str(titles[-1])[:80]
+    return out
+
+
+def _task_kind(task_type):
+    """What a background task is, from the task_type of its event ("" when the event does not say)."""
+    t = str(task_type or "").lower()
+    return "agent" if "agent" in t else "workflow" if "workflow" in t else "shell" if ("bash" in t or "shell" in t) else None
+
+
+def _agent_label(tool, inp, result=""):
+    """The one-line name of a background Agent or Workflow call: the agent's description, or for a
+    workflow the summary Claude Code printed when it started it, else the workflow's name."""
+    if tool == "Workflow":
+        m = re.search(r"^Summary:\s*(.+)$", str(result or ""), re.M)
+        return (m.group(1).strip()[:160] if m else "") or workflow_view(inp)["name"]
+    return (inp or {}).get("description") or "helper"
+
 
 REMOTE_HOSTS = {}    # chat id -> the machine its last Claude Code run was on (None: this Mac)
 SETTLE_S = 30        # after a result with messages still unanswered: how long to wait for the next answer to start
@@ -1473,7 +1609,7 @@ def stop_task(sid, tid):
         rec = tasks.get(str(tid)) or next((dict(r) for r in tasks.values() if r.get("tool_id") == tid), None)
         rec = dict(rec) if rec else None
     if not rec: return {"error": "no such task"}
-    if rec["status"] not in ("running", "pending"): return {"error": "it has already ended"}
+    if rec["status"] not in BG_ALIVE: return {"error": "it has already ended"}
     r = control(sid, "stop_task", task_id=rec["id"])
     if r is None:                       # between answers: the kept process takes the request itself
         live = LIVE.get(sid)
@@ -1508,6 +1644,49 @@ def to_background(sid, tool_id):
     if r.get("subtype") == "error" or r.get("error"):
         return {"error": str(r.get("error") or "Claude Code could not do that")[:200]}
     return {"ok": True}
+
+
+def apply_ultracode(sid, on, timeout=8):
+    """Switch Claude Code's standing ultracode on or off in the process this chat already has, answering
+    or kept between answers. {"applied": bool, "error": str or None}: no process means applied is False
+    and nothing is wrong, the setting is read when the next one starts. Never raises."""
+    try:
+        settings = {"ultracode": bool(on)}
+        r = control(sid, "apply_flag_settings", timeout=timeout, settings=settings) if sid in RUNS else None
+        if r is None and sid in RUNS:
+            r = {}                                  # answered, with nothing in the reply
+        elif r is None:
+            live = LIVE.get(sid)
+            if not live or live["proc"].poll() is not None: return {"applied": False, "error": None}
+            rid = "orbit-ultracode-" + uuid.uuid4().hex[:6]
+            with live["wlock"]:
+                live["proc"].stdin.write((json.dumps({"type": "control_request", "request_id": rid,
+                    "request": {"subtype": "apply_flag_settings", "settings": settings}}) + "\n").encode())
+                live["proc"].stdin.flush()
+            r = _live_reply(live, rid, timeout)
+            if r is None: return {"applied": False, "error": "no reply from Claude Code"}
+        err = r.get("error")
+        return {"applied": not err, "error": str(err)[:300] if err else None}
+    except Exception as e:
+        return {"applied": False, "error": str(e)[:300] or type(e).__name__}
+
+
+def _live_reply(live, rid, timeout):
+    """The answer to a control request written to a kept process: its control_response is read from the
+    lines that process has printed. {"error"} for a refusal, {} for success, None when none came in time."""
+    end, seen = time.time() + timeout, set()
+    while time.time() < end:
+        for raw in list(live["lines"]):
+            if raw is None or id(raw) in seen: continue
+            seen.add(id(raw))
+            try: ev = json.loads(raw)
+            except ValueError: continue
+            resp = ev.get("response") if ev.get("type") == "control_response" else None
+            if isinstance(resp, dict) and resp.get("request_id") == rid:
+                return {} if resp.get("subtype") == "success" else {"error": resp.get("error") or "failed"}
+        if live["proc"].poll() is not None: return None
+        time.sleep(0.05)
+    return None
 
 
 _LEARN = {"lock": threading.Lock()}
@@ -2388,6 +2567,11 @@ def run_turn(messages, user_content, tools, emit=None, approve=None, cancel=None
     # what this Claude setup offers (slash commands with descriptions, agents, models)
     if not live:
         send({"type": "control_request", "request_id": "orbit-init", "request": {"subtype": "initialize"}})
+        # a chat on another machine takes its settings from that machine, so a standing ultracode is asked for here
+        # (its --settings text is part of the process signature, and a change there would end a kept process)
+        if remote and sid and ultracode_on(sid):
+            send({"type": "control_request", "request_id": "orbit-ultracode",
+                  "request": {"subtype": "apply_flag_settings", "settings": {"ultracode": True}}})
     if not adopting:
         send({"type": "user", "message": {"role": "user", "content": blocks},
               "parent_tool_use_id": None, "session_id": mk["session"]})
@@ -2593,13 +2777,14 @@ def run_turn(messages, user_content, tools, emit=None, approve=None, cancel=None
                         if marks: cur["reasoning_marks"] = list(marks)
                     elif bt == "tool_use":
                         tid, name, inp = b.get("id"), b.get("name") or "", b.get("input") or {}
+                        shown = workflow_view(inp) if name == "Workflow" else inp      # never the script itself
                         cur.setdefault("tool_calls", []).append({"id": tid, "type": "function", "function": {
-                            "name": name, "arguments": json.dumps(inp)}})
+                            "name": name, "arguments": json.dumps(shown)}})
                         tool_meta[tid] = (name, inp, time.time())
                         if name in WRITE_TOOLS:
                             _snapshot(inp.get("file_path") or inp.get("notebook_path"), pending_changes)
                         tool_runs += 1
-                        emit("tool", {"name": name, "args": inp, "id": tid, "t": time.time()})
+                        emit("tool", {"name": name, "args": shown, "id": tid, "t": time.time()})
                 continue
 
             if t == "user":
@@ -2622,7 +2807,9 @@ def run_turn(messages, user_content, tools, emit=None, approve=None, cancel=None
                         if fp and fp in pending_changes and not any(x.get("path") == fp for x in changes):
                             changes.append(pending_changes[fp])
                     sub = None
-                    if name == "Agent" or name == "Task":
+                    if name in ("Agent", "Task", "Workflow"):
+                        # a Workflow call returns at once ("Workflow launched in background") and runs on like a
+                        # background agent, so it takes the same row: open until its task reports back
                         p["output"] = text[:4000]
                         # sent to the background ("Async agent launched"): the row stays open and
                         # its subagent keeps reporting until task_notification says it is done
@@ -2630,15 +2817,15 @@ def run_turn(messages, user_content, tools, emit=None, approve=None, cancel=None
                         # "Async agent launched…", or a handback whose report comes as its own message:
                         # either way the subagent's own task event says when it is done
                         bg = bool(inp.get("run_in_background")) or low.startswith("async agent launched") \
-                            or "delivered to you as a message" in low
+                            or "delivered to you as a message" in low or (name == "Workflow" and low.startswith("workflow launched"))
                         if tid in done_subs:          # it reported back already: "Done (…)" straight away
                             bg = False
                             p["subagent"] = done_subs.pop(tid)
                         sa = None if p.get("subagent") else (subagents.get(tid) if bg else subagents.pop(tid, None))
                         if bg and sa is None:
-                            sa = subagents[tid] = {"description": inp.get("description") or "helper",
-                                                   "type": inp.get("subagent_type") or "", "steps": [], "tools": 0,
-                                                   "out": 0, "ctx": 0, "t0": time.time()}
+                            sa = subagents[tid] = {"description": _agent_label(name, inp, text),
+                                                   "type": "workflow" if name == "Workflow" else inp.get("subagent_type") or "",
+                                                   "steps": [], "tools": 0, "out": 0, "ctx": 0, "t0": time.time()}
                         if p.get("subagent") and not sa:
                             sub = p["subagent"]
                         elif sa:
@@ -2772,22 +2959,24 @@ def run_turn(messages, user_content, tools, emit=None, approve=None, cancel=None
                     status = str(ev.get("status") or patch.get("status") or "running").lower()
                     ttype = str(ev.get("task_type") or "").lower()
                     u_ = ev.get("usage") or {}
-                    rec = bg_task(sid, tid_, status=status,
-                                  kind=("agent" if "agent" in ttype else "shell" if ("bash" in ttype or "shell" in ttype) else None),
-                                  description=ev.get("description"), tool_id=ev.get("tool_use_id"),
+                    rec = bg_task(sid, tid_, status=status, kind=_task_kind(ttype),
+                                  description=ev.get("description"), progress=st == "task_progress",
+                                  tool_id=ev.get("tool_use_id"),
                                   summary=ev.get("summary") if st == "task_notification" else None,
                                   output_file=ev.get("output_file"), tools=u_.get("tool_uses"),
                                   tokens=u_.get("total_tokens"),
-                                  secs=round(float(u_["duration_ms"]) / 1000, 1) if u_.get("duration_ms") else None)
+                                  secs=round(float(u_["duration_ms"]) / 1000, 1) if u_.get("duration_ms") else None,
+                                  **_workflow_progress(ev))
                     if rec:
-                        emit("bgtask", {k: rec.get(k) for k in ("id", "kind", "description", "status", "summary")})
+                        emit("bgtask", {k: rec.get(k) for k in ("id", "kind", "description", "status", "summary", "agents", "phase")})
                     parent = ev.get("tool_use_id") or (rec or {}).get("tool_id")
-                    is_agent = parent in subagents or (tool_meta.get(parent) or ("",))[0] in ("Agent", "Task")
+                    is_agent = parent in subagents or (tool_meta.get(parent) or ("",))[0] in ("Agent", "Task", "Workflow")
                     if st == "task_notification" and is_agent:
                         # a subagent finished: its Agent row now says "Done (…)"
                         pinp = (tool_meta.get(parent) or ("", {}))[1] or {}
+                        pname = (tool_meta.get(parent) or ("",))[0]
                         sa = subagents.pop(parent, None) or {
-                            "description": pinp.get("description") or "helper", "type": pinp.get("subagent_type") or "",
+                            "description": _agent_label(pname, pinp), "type": "workflow" if pname == "Workflow" else pinp.get("subagent_type") or "",
                             "steps": [], "tools": 0, "out": 0, "ctx": 0,
                             "t0": (tool_meta.get(parent) or ("", {}, time.time()))[2]}
                         u = ev.get("usage") or {}
@@ -2802,7 +2991,7 @@ def run_turn(messages, user_content, tools, emit=None, approve=None, cancel=None
                         for m_ in reversed(messages):
                             if m_.get("role") == "tool" and m_.get("tool_call_id") == parent:
                                 m_["subagent"] = sub; break
-                    elif st == "task_notification" and (rec or {}).get("kind") != "agent":
+                    elif st == "task_notification" and (rec or {}).get("kind") not in ("agent", "workflow"):
                         msg = _system_notice(st, ev)
                         if msg: emit("notice", {"msg": msg, "kind": st})
                 elif st in ("model_fallback", "model_refusal_fallback", "model_consent_fallback") and fallback_info(st, ev):
@@ -3087,7 +3276,7 @@ def close_live(sid=None, why=""):
             v = LIVE.pop(k, None)
             if v:
                 with _BG_LOCK:
-                    n = sum(1 for r in (BG_TASKS.get(k) or {}).values() if r["status"] in ("running", "pending"))
+                    n = sum(1 for r in (BG_TASKS.get(k) or {}).values() if r["status"] in BG_ALIVE)
                 _live_log(k, "closed", why, n)
                 if n and why not in ("chat deleted",):
                     try: Q.notify("Background work was stopped",
@@ -3146,22 +3335,26 @@ def watch_live():
                 continue
             if ev.get("type") != "system": continue
             st = ev.get("subtype")
-            if st in ("task_started", "task_updated", "task_notification"):
+            if st in ("task_started", "task_progress", "task_updated", "task_notification"):
                 patch = ev.get("patch") or {}
                 u = ev.get("usage") or {}
                 rec = bg_task(k, ev.get("task_id") or ev.get("tool_use_id"), tool_id=ev.get("tool_use_id"),
+                              kind=_task_kind(ev.get("task_type")),
                               status=str(ev.get("status") or patch.get("status") or "running").lower(),
                               summary=ev.get("summary") if st == "task_notification" else None,
                               output_file=ev.get("output_file"),
                               tools=u.get("tool_uses"), tokens=u.get("total_tokens"),
-                              secs=round(float(u["duration_ms"]) / 1000, 1) if u.get("duration_ms") else None)
-                if st == "task_notification" and rec and rec.get("kind") == "agent" and rec.get("tool_id"):
+                              secs=round(float(u["duration_ms"]) / 1000, 1) if u.get("duration_ms") else None,
+                              **_workflow_progress(ev))
+                if st == "task_notification" and rec and rec.get("kind") in ("agent", "workflow") and rec.get("tool_id"):
                     _saved_subagent_done(k, rec)
                 # Its report is what wakes Claude Code up: the next answer begins a moment after this event. Counted as
                 # nothing running and no answer yet, the chat was closed in that moment and the report never read
                 # ("I'll check once the build finishes" -- and then silence).
-                if st in ("task_notification", "task_updated") and (rec or {}).get("status") not in (None, "running", "pending"):
+                if st in ("task_notification", "task_updated") and (rec or {}).get("status") not in (None, *BG_ALIVE):
                     v["active_at"] = time.time()
+
+WORKFLOW_FILE_MAX = 8_000_000     # the most of a workflow's output file that is read to parse it
 
 def bg_output(sid, tid, limit=60000):
     """What a background task has written so far: a shell's output, or a subagent's steps and
@@ -3172,7 +3365,7 @@ def bg_output(sid, tid, limit=60000):
         rec = dict(rec or {})
     if not rec: return None
     out = {k: rec.get(k) for k in ("id", "kind", "description", "status", "summary", "command",
-                                   "since", "ended", "tools", "tokens", "secs")}
+                                   "since", "ended", "tools", "tokens", "secs", "agents", "phase")}
     out["steps"] = rec.get("steps") or []
     path = rec.get("output_file")
     if path and not os.path.exists(path): path = path.rstrip(".,;:)'\"")
@@ -3193,14 +3386,53 @@ def bg_output(sid, tid, limit=60000):
             try:
                 size = os.path.getsize(real)
                 with open(real, "rb") as f:
-                    if size > limit: f.seek(size - limit)
-                    raw = f.read().decode("utf-8", "replace")
-                text = _transcript_text(raw) if raw.lstrip().startswith("{") else raw
-                if size > limit: text = "…\n" + text
+                    # A workflow's file is one JSON object, and half of one cannot be read: it is parsed whole.
+                    braced = f.read(64).lstrip()[:1] == b"{"
+                    f.seek(0)
+                    if braced and size <= WORKFLOW_FILE_MAX:
+                        text = _workflow_text(f.read().decode("utf-8", "replace"))
+                    if not text and braced and rec.get("kind") == "workflow":
+                        text = f"This workflow's output file ({size:,} bytes) could not be read as a summary."
+                    elif not text:
+                        f.seek(max(0, size - limit))
+                        raw = f.read().decode("utf-8", "replace")
+                        text = _transcript_text(raw) if raw.lstrip().startswith("{") else raw
+                        if size > limit: text = "…\n" + text
             except OSError:
                 pass
+    if not text and rec.get("kind") == "workflow" and rec.get("status") in ("running", "pending"):
+        # its output file is written when the run ends; until then say how far it has got
+        text = "Running" + "".join(f" · {x}" for x in (rec.get("phase"), rec.get("agents") and f"{rec['agents']} agents") if x)
     out["output"] = text
     return out
+
+def _workflow_text(raw):
+    """A finished workflow's output file (one JSON object: summary, counts, logs, result) as something to read.
+    "" when the text is not that."""
+    try: d = json.loads(raw)
+    except ValueError: return ""
+    if not isinstance(d, dict) or not ("workflowProgress" in d or ("result" in d and "summary" in d)): return ""
+    def n(v):
+        return f"{v:,}" if isinstance(v, int) else str(v)
+    head = [n(d[k]) + " " + label for k, label in (("agentCount", "agents"), ("totalTokens", "tokens"),
+                                                   ("totalToolCalls", "tool calls")) if d.get(k) is not None]
+    out = [str(d.get("summary") or "Workflow").strip()] + ([" · ".join(head)] if head else [])
+    steps = []
+    for x in d.get("workflowProgress") or []:
+        if not isinstance(x, dict): continue
+        if x.get("type") == "workflow_phase" and _phase_title(x):
+            steps.append(str(_phase_title(x)))
+        elif x.get("type") == "workflow_agent":
+            note = str(x.get("promptPreview") or "")[:120]
+            steps.append(f"  {x.get('state') or 'agent'}: {note}" + (f" ({n(x['tokens'])} tokens)" if x.get("tokens") else "")
+                         + (f" — {str(x['error'])[:160]}" if x.get("error") else ""))
+    if steps: out += ["", *steps]
+    logs = [str(l)[:300] for l in (d.get("logs") or []) if l]
+    if logs: out += ["", "Log", *logs[-30:]]
+    res = d.get("result")
+    if res not in (None, ""):
+        out += ["", "Result", (res if isinstance(res, str) else json.dumps(res, indent=2, default=str))[:20000]]
+    return "\n".join(out)
 
 def _transcript_text(raw):
     """A subagent's transcript (JSON lines) as something to read: what it said and did."""
@@ -3253,6 +3485,7 @@ def reap_live(max_idle_min=None):
     except Exception: pass
     limit = float(max_idle_min if max_idle_min is not None else (cfg().get("remote_keep_alive_min", 30) or 0)) * 60
     for k, v in list(LIVE.items()):
+        if run_bound(k): continue           # a server run's chat is never closed from here
         # A chat waiting on background agents or shells -- or answering their report by itself --
         # is working, however long ago you last wrote. Closing its Claude Code ended that work and
         # the chat just went silent ("I'll check once it finishes", and nothing more).
@@ -3354,6 +3587,8 @@ def _task_notification_note(raw):
         return m.group(1).strip() if m else ""
     head = tag("summary") or ("background task " + (tag("status") or "ended"))
     result = tag("result")
+    # a workflow's result is a JSON object of its agents' work: the model reads it, a person has the summary
+    if head.startswith("Dynamic workflow"): result = ""
     return head + (" — " + result[:300].replace("\n", " ") if result else "")
 
 
@@ -3532,7 +3767,8 @@ def convert(path):
                     elif bt == "tool_use":
                         names[b.get("id")] = b.get("name")
                         cur.setdefault("tool_calls", []).append({"id": b.get("id"), "type": "function",
-                            "function": {"name": b.get("name"), "arguments": json.dumps(b.get("input") or {})}})
+                            "function": {"name": b.get("name"), "arguments": json.dumps(
+                                workflow_view(b.get("input")) if b.get("name") == "Workflow" else b.get("input") or {})}})
                 u = msg.get("usage") or {}
                 if u.get("output_tokens"):
                     cur["usage"] = {"prompt_tokens": (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0),

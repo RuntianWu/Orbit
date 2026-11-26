@@ -1,0 +1,42 @@
+{
+ "command": "stop",
+ "example": {
+  "data": {
+   "applied": true,
+   "ctl_id": "o_87c4e810bc",
+   "stopped": [
+    "r_00000001"
+   ]
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.applied": [
+   "bool"
+  ],
+  ".data.ctl_id": [
+   "str"
+  ],
+  ".data.stopped": [
+   "array"
+  ],
+  ".data.stopped[]": [
+   "str"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

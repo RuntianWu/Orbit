@@ -1059,6 +1059,8 @@ async function openSettings(tab){
     <div class=note>Providers, accounts and keys are shared with Orbit's own chat, on one page: <button class=ghost id=cc_tomodels>Settings → Models &amp; keys</button>. Every model there runs through Claude Code in Claude Code mode — including <b>Claude · your subscription</b>, plain Claude Code on your own login with no API key.</div>
     <div class=sec>Remote machines (SSH) <small>— chats that run Claude Code on another machine</small></div>
     <div id=cc_remote class=note>loading…</div>
+    <div class=sec>Server runs <small>— Claude sessions that keep working on a server while your Mac is off</small></div>
+    <div id=sr_block data-keys="server_runs_enabled server_runs_max_total server_runs_max_per_host server_runs_default_host server_runs_default_hours server_runs_default_permission server_runs_prompt_kind server_runs_prompt_minutes server_runs_alert_mac server_runs_alert_phone server_runs_alert_server server_runs_notify_limit server_runs_quiet server_runs_keep_days server_runs_ledger_days server_runs_autoarchive_days server_runs_mac_availability server_runs_auto_recover server_runs_import_max_mb server_runs_poll_visible_s server_runs_poll_active_s server_runs_poll_idle_s server_runs_daily_hours server_runs_daily_cost_usd" class=note>loading…</div>
     <div class=sec>Permissions <small>— Claude's settings</small></div><div class=grid>
     <label>Default mode</label><select id=cc_mode><option value="">default (ask)</option>${Object.entries(CQ_MODES).filter(([k])=>k!=='default').map(([k,v])=>`<option value=${k}>${v}</option>`).join('')}</select>
     <label>Allow</label><textarea class=ta id=cc_allow style="min-height:60px" placeholder="one rule per line, e.g. Bash(git diff:*)"></textarea>
@@ -1138,6 +1140,7 @@ async function openSettings(tab){
     <button class=primary id=cq_save style="margin-top:8px">Save defaults and options</button> <span class=note id=cq_note></span>`;
    $('#cc_tomodels').onclick=()=>tabs('models');
    renderRemoteHosts($('#cc_remote'));
+   if(typeof runsSettingsBlock==='function')runsSettingsBlock($('#sr_block'));
    // permissions
    $('#cc_mode').value=perm.defaultMode&&perm.defaultMode!=='default'?perm.defaultMode:'';
    $('#cc_allow').value=lines(perm.allow);$('#cc_ask').value=lines(perm.ask);$('#cc_deny').value=lines(perm.deny);
@@ -2114,7 +2117,7 @@ $('#tobottom').onclick=()=>bottom(true);      // and follow it again from here o
 
 
 /* ---------------- view switching ---------------- */
-const PANES=['log','files','lib','tasks','trash','shared'];
+const PANES=['log','files','lib','tasks','trash','shared','runs'];
 // ---------------------------------------------------------------- shared projects inside Orbit: their chats in the sidebar, the project in a pane of its own
 const SH={projects:[],chats:{},on:false};
 async function shCall(d){try{const r=await fetch('/api/collabhost',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});const j=await r.json().catch(()=>({}));if(!r.ok||j.error){return d.quiet?null:{error:(j.error||'error '+r.status)}}return j}catch(e){return null}}
@@ -2213,6 +2216,8 @@ function showPane(name){
   const b=$('#nav_'+n);if(b)b.classList.toggle('on',(n==='chats'?'log':n)===name)});
  if(name==='files')renderFiles(); if(name==='tasks')renderTasks();
  if(name==='trash')renderTrash(); if(name==='lib')renderLibrary();
+ {const rb=$('#runsbtn');if(rb)rb.classList.toggle('on',name==='runs')}
+ if(name==='runs'&&typeof renderRuns==='function')renderRuns();
 }
 function showChats(){showPane('log')}
 function showFiles(){showPane('files')}
@@ -2661,7 +2666,7 @@ function palMark(text,term){
  return esc(t.slice(0,i))+'<mark>'+esc(t.slice(i,i+term.length))+'</mark>'+esc(t.slice(i+term.length));
 }
 
-const PAL_SECTIONS=['cmd','chat','in chat','file'];
+const PAL_SECTIONS=['cmd','chat','run','in chat','file'];
 const PAL_CAP=5;            // per kind, so one noisy kind cannot crowd out the others
 
 async function openPal(){
@@ -2711,6 +2716,7 @@ async function openPal(){
   SESSIONS.filter(s=>!term||(s.title||'').toLowerCase().includes(term)).slice(0,40)
    .forEach(s=>items.push({kind:'chat',label:s.title||'(untitled)',sub:s.n+' msgs',
     go:()=>{showPane('log');openSession(s.id)}}));
+  if(typeof runsPaletteItems==='function')runsPaletteItems(term).forEach(x=>items.push(x));   // Server runs
   if(!publish())return;palSel=0;draw();          // what is known at once, shown at once
   if(term&&term.length>2){
    try{const hits=await (await fetch('/api/searchchats?q='+encodeURIComponent(term))).json();
@@ -3316,12 +3322,12 @@ const TOOLNAME={read_file:'Read',Read:'Read',NotebookRead:'Read',read_chat:'Read
  ScheduleWakeup:'Schedule',ToolSearch:'Find tools',Monitor:'Monitor',AskUserQuestion:'Ask',
  ExitPlanMode:'Plan',EnterPlanMode:'Plan',Skill:'Skill',SendUserFile:'Send file',Artifact:'Artifact',
  ListAgents:'List agents',CronCreate:'Schedule',CronDelete:'Schedule',CronList:'Schedule',
- EnterWorktree:'Worktree',ExitWorktree:'Worktree',PushNotification:'Notify'};
+ EnterWorktree:'Worktree',ExitWorktree:'Worktree',PushNotification:'Notify',Workflow:'Workflow'};
 // what it says while the call is still running
 const TOOLVERB={Read:'Reading',Write:'Writing',Update:'Editing','Edit notebook':'Editing',
  Bash:'Running',Python:'Running',Search:'Searching','Search chats':'Searching',
  'Search memory':'Searching','Web Search':'Searching',List:'Listing',Fetch:'Fetching',
- 'Fetch paper':'Fetching',Agent:'Running task',Cluster:'Running',Plan:'Planning',Todos:'Updating todos'};
+ 'Fetch paper':'Fetching',Agent:'Running task',Workflow:'Running workflow',Cluster:'Running',Plan:'Planning',Todos:'Updating todos'};
 // calls that only look things up: several in a row collapse into one line
 const TOOLFAM={Read:'read',Search:'search','Search chats':'search','Search memory':'search',
  'Web Search':'search',List:'list',Fetch:'fetch','Fetch paper':'fetch'};
@@ -3353,10 +3359,22 @@ function toolTarget(name,args){args=args||{};
    (args.path?' in '+shortPath(args.path):'');
  if(disp==='Fetch'||disp==='Web Search')return String(args.url||args.query||'').slice(0,90);
  if(disp==='Agent')return String(args.description||args.prompt||'').replace(/\s+/g,' ').slice(0,90);
+ // a workflow call carries its whole script: name it, never quote it
+ if(disp==='Workflow'){const sp=args.scriptPath?String(args.scriptPath).split('/').pop():'';
+  // the server fills in the literal "workflow" for a script that names itself nothing
+  const nm=[args.name,args.workflowName].find(n=>n&&n!=='workflow');
+  const a=typeof args.args==='string'?args.args.replace(/\s+/g,' ').trim().slice(0,60):'';
+  return [nm||sp,a].filter(Boolean).join(' \u00b7 ')}      // nothing to add for an unnamed one: the verb says it
  if(disp==='New chat')return String(args.title||'')+(args.model?' · '+args.model:'');
  if(disp==='Message chat')return chatLabel(args.chat)+': '+String(args.message||'').replace(/\s+/g,' ').slice(0,80);
  if(disp==='Wait for chat')return chatLabel(args.chat);
  return toolLabel(args)}
+// One argument as the tooltip and the opened row print it. A chat saved before workflow scripts were
+// collapsed still holds the whole script: it is counted here rather than dumped.
+function argLine(disp,k,v,max){
+ if(disp==='Workflow'&&k==='script'&&typeof v==='string'&&v.length>120)
+  return k+': ('+plural(nLines(v),'line','lines')+' of JavaScript)';
+ return k+': '+String(typeof v==='object'?JSON.stringify(v):v).slice(0,max)}
 // p: a live 'tool' event {id,name,args}, or a saved run {id,name,label,secs,ok} with done=true
 // Chats talking to chats: another chat named by id or title, as the sidebar knows it
 function chatLabel(c){c=String(c||'');const r=SESSIONS.find(x=>x.id===c);return r?'“'+(r.title||c)+'”':'“'+c+'”'}
@@ -3386,7 +3404,7 @@ function toolRow(p,done){
  d.querySelector('.tn').textContent=done?disp:(TOOLVERB[disp]||disp);
  d.querySelector('.tl').textContent=p.label!=null?p.label:toolTarget(p.name,p.args);
  if(p.args){d.querySelector('summary').title=Object.entries(p.args)
-   .map(([k,v])=>k+': '+String(typeof v==='object'?JSON.stringify(v):v).slice(0,200)).join('\n');
+   .map(([k,v])=>argLine(disp,k,v,200)).join('\n');
   d._args=p.args}
  const fp=p.args&&(p.args.file_path||p.args.notebook_path||p.args.path);
  if(fp&&typeof fp==='string'&&/^(~|\/)/.test(fp)){
@@ -3461,10 +3479,12 @@ function resultSummary(disp,p){
   case 'Web Search':case 'Fetch':case 'Fetch paper':
    return plural(nLines(out)>1?nLines(out):Math.max(1,Math.round(out.length/1000)),'line','lines')+' back';
   case 'Todos':case 'Plan':return 'Todos updated';
-  case 'Agent':if(p.subagent){const a=p.subagent;
+  case 'Agent':case 'Workflow':if(p.subagent){const a=p.subagent;
    if(a.background)return 'Running in the background';
    return (a.status&&!/^(completed|done)$/.test(a.status)?a.status.charAt(0).toUpperCase()+a.status.slice(1):'Done')+' ('+plural(+a.tools||0,'tool use','tool uses')+
-    (a.tokens?' \u00b7 '+fmtTok(+a.tokens)+' tokens':'')+(a.secs!=null&&!a.background?' \u00b7 '+fmtSecs(+a.secs):'')+')'}
+    (+a.agents?' \u00b7 '+plural(+a.agents,'agent','agents'):'')+(a.tokens?' \u00b7 '+fmtTok(+a.tokens)+' tokens':'')+(a.secs!=null&&!a.background?' \u00b7 '+fmtSecs(+a.secs):'')+')'}
+   // a chat saved before the launch was marked as a background run
+   if(disp==='Workflow'&&/^Workflow launched in background/i.test(out))return 'Launched in the background';
    break;
  }
  // JSON back: say what is in it on one line rather than "{ +40 lines"
@@ -3520,7 +3540,7 @@ function finishTool(d,p){
  if(d._args&&Object.keys(d._args).length){
   const a=document.createElement('div');a.className='targs';
   a.textContent=Object.entries(d._args)
-   .map(([k,v])=>k+': '+String(typeof v==='object'?JSON.stringify(v):v).slice(0,600)).join('\n');
+   .map(([k,v])=>argLine(disp,k,v,600)).join('\n');
   d.appendChild(a)}
  // what a subagent did, step by step (Claude Code's ctrl+o view of it)
  const sub=p.subagent||(d._steps&&d._steps.length?{steps:d._steps,tools:d._steps.length}:null);
@@ -3555,6 +3575,7 @@ function subStepsBox(sub){
 // a subagent that ran in the background has finished: its row now reads "Done (…)"
 function subagentDone(row,sub){
  if(!row||!sub)return;
+ if(row.dataset.disp==='Workflow'&&!sub.type)sub={...sub,type:'workflow'};
  row.classList.remove('bgrun');
  row.querySelectorAll('.tsubs,.tsubmeta,.tsubsteps').forEach(x=>x.remove());
  const t=row.querySelector('.tsum');if(t)t.textContent=resultSummary('Agent',{subagent:sub,output:'.'});
@@ -3580,28 +3601,36 @@ function drawSub(row,p){
  meta.textContent=plural(+p.tools||row._steps.length,'tool use','tool uses')+(p.tokens?' \u00b7 '+fmtTok(+p.tokens)+' tokens':'')}
 // background tasks by chat, from the stream and from /api/tasks
 let BGT={};
+// how far a workflow has got, from the optional fields on its task record: ["3 agents","phase: Verify"]
+function wfProgress(x){const a=[];
+ if(+x.agents)a.push(plural(+x.agents,'agent','agents'));
+ if(x.phase)a.push('phase: '+x.phase);
+ return a}
 function bgNote(forSid,p){if(!forSid||!p||!p.id)return;
  BGT[forSid]=BGT[forSid]||{};BGT[forSid][p.id]={...(BGT[forSid][p.id]||{}),...p};drawBgChip()}
 function drawBgChip(){
  let c=$('#bgchip');
  if(!c){const h=$('#modehint');if(!h)return;c=el('<span id=bgchip title="Claude Code\'s background tasks — /tasks"></span>');
   h.after(c);c.onclick=()=>showTasks()}
- const n=Object.values(BGT[sid]||{}).filter(x=>/^(running|pending)/.test(x.status||'')).length;
- c.textContent=n?'\u29d7 '+plural(n,'background task','background tasks'):'';c.style.display=n?'inline':'none';
+ const run=Object.values(BGT[sid]||{}).filter(x=>/^(running|pending)/.test(x.status||'')),n=run.length;
+ const wf=n&&run.every(x=>x.kind==='workflow');
+ c.textContent=!n?'':!wf?'\u29d7 '+plural(n,'background task','background tasks')
+  :'\u29d7 '+(n===1?['workflow'].concat(wfProgress(run[0])).join(' \u00b7 '):plural(n,'workflow','workflows'));
+ c.style.display=n?'inline':'none';
  drawPlanDock()}          // the dock lists the same work, and only learned of it on a redraw
 async function pollBg(){
  if(document.hidden)return;
  try{const d=await (await fetch('/api/tasks')).json();
   const next={};
   (d.items||[]).filter(x=>x.kind==='background'&&x.sid).forEach(x=>{
-   (next[x.sid]=next[x.sid]||{})[x.id]={id:x.id,title:x.title,description:x.title,
-     secs:x.secs,status:x.running?'running':(x.status||'ended'),item:x}});
+   (next[x.sid]=next[x.sid]||{})[x.id]={id:x.id,title:x.title,description:x.title,kind:x.subkind,
+     agents:x.agents,phase:x.phase,secs:x.secs,status:x.running?'running':(x.status||'ended'),item:x}});
   BGT=next;drawBgChip();
   // a background subagent that finished after its answer: its row on screen says so now
-  (d.items||[]).filter(x=>x.kind==='background'&&x.subkind==='agent'&&!x.running&&x.tool_id).forEach(x=>{
+  (d.items||[]).filter(x=>x.kind==='background'&&['agent','workflow'].includes(x.subkind)&&!x.running&&x.tool_id).forEach(x=>{
    const row=wrap.querySelector('details.tool.bgrun[data-id="'+CSS.escape(x.tool_id)+'"]')||
     [...wrap.querySelectorAll('details.tool[data-id="'+CSS.escape(x.tool_id)+'"]')].find(r=>/background/i.test((r.querySelector('.tsum')||{}).textContent||''));
-   if(row)subagentDone(row,{description:x.title,tools:+x.tools||(row._steps||[]).length,tokens:+x.tokens||0,
+   if(row)subagentDone(row,{description:x.title,tools:+x.tools||(row._steps||[]).length,agents:+x.agents||0,tokens:+x.tokens||0,
     secs:x.secs,status:(x.status||'').split(' ')[0],summary:x.summary||'',
     steps:(row._steps||[]).concat(x.steps||[])})})}catch(e){}}
 setInterval(pollBg,8000);setTimeout(pollBg,1500);
@@ -3913,12 +3942,14 @@ async function showTasks(){
   const label={answer:'answering',queued:'queued',shell:'shell',background:'background'};
   items.forEach(it=>{
    const r=el('<div class=taskrow><span class=tkind></span><div class=tmain><div class=ttitle></div><div class=tsub></div></div><div class=tacts></div></div>');
-   r.querySelector('.tkind').textContent=label[it.kind]||it.kind;
+   r.querySelector('.tkind').textContent=it.subkind==='workflow'?'workflow':label[it.kind]||it.kind;
    r.querySelector('.tkind').classList.add('k-'+it.kind);
    r.querySelector('.ttitle').textContent=it.title||it.id;
-   const sub=[it.status];
+   // the server's status already ends in the kind ("running · subagent"), and a workflow's kind is the tag
+   const sub=[it.subkind==='workflow'?String(it.status||'').replace(/ \u00b7 workflow$/,''):it.status];
    if(it.since)sub.push(it.ended?'took '+fmtSecs(it.ended-it.since):'for '+fmtSecs(d.now-it.since));
    if(it.text)sub.push('“'+it.text+'”');
+   if(it.subkind==='workflow')sub.push(...wfProgress(it));
    if(it.kind==='background'&&it.chat)sub.push('in “'+it.chat+'”');
    r.querySelector('.tsub').textContent=sub.filter(Boolean).join(' · ');
    const acts=r.querySelector('.tacts');
@@ -3954,7 +3985,7 @@ async function showTaskOutput(it){
    const stick=!body.querySelector('pre')||body.querySelector('pre').scrollTop+body.querySelector('pre').clientHeight>=body.querySelector('pre').scrollHeight-8;
    body.innerHTML='';
    const head=el('<div class=taskhead></div>');
-   head.textContent=[(d.kind==='agent'?'subagent':'shell'),running?'running':(d.status||'ended'),
+   head.textContent=[(d.kind==='agent'?'subagent':d.kind==='workflow'?'workflow':'shell'),running?'running':(d.status||'ended'),
     d.since?(running?'for ':'took ')+fmtSecs(((d.ended||Date.now()/1000)-d.since)):'',
     d.tools?plural(+d.tools,'tool use','tool uses'):'',d.tokens?fmtTok(+d.tokens)+' tokens':''].filter(Boolean).join(' \u00b7 ');
    body.appendChild(head);
@@ -4828,7 +4859,8 @@ function drawPlanDockInner(){
     const r=el('<div class=st></div>');
     const sp=document.createElement('span');
     sp.textContent=(t.title||t.command||t.name||'task')
-      +(t.secs?' · '+fmtSecs(t.secs):'');
+      +(t.secs?' · '+fmtSecs(t.secs):'')
+      +(t.kind==='workflow'?[' · workflow'].concat(wfProgress(t)).join(' · '):'');
     r.appendChild(sp);
     // as the CLI's task list: open one to read what it has written, or stop it
     if(t.item){
@@ -4957,6 +4989,7 @@ async function showStats(days){
 $('#send').onclick=go;
 $('#crewbtn').onclick=()=>openCrew();
 $('#clusterbtn').onclick=()=>openCluster();
+$('#runsbtn').onclick=()=>{showPane('runs');if(narrow())sideOpen(false)};
 $('#newchat').onclick=newChat;
 $('#newwith').onclick=()=>newChatWith();
 $('#compact').onclick=doCompact;
@@ -5017,6 +5050,23 @@ function drawEffortPick(){
  s.title='How hard this chat thinks. Default: '+(codexMode()?"Codex's own":MODELS.harness_mode?"Claude's own":"Orbit's setting")+'. Higher is slower and uses more of your allowance.';
  s.onchange=async()=>{const v=s.value;
   setChatEffort(v)}}
+
+// Ultracode: Claude Code plans every task of this chat as a multi-agent workflow. Kept per chat; a chat whose
+// Claude Code is running is told at once, any other picks it up when it next starts.
+async function setUltracode(on){
+ if(!sid){toast('open a chat first');drawEngineUI();return null}
+ const mine=sid,val=on===null?null:!!on;
+ const d=await apiPost('/api/chat/setting',{sid,key:'ultracode',value:val},'ultracode');
+ if(sid!==mine)return d;            // the answer can take a while: the chat now open shows its own saved state
+ if(!d){drawEngineUI();return null}                  // the box goes back to what is saved
+ CHATPREFS=d.prefs||Object.assign({},CHATPREFS,{ultracode:val});
+ drawEngineUI();
+ const live=d.live||{},state=val?'on':'off';
+ if(live.error)sysline('ultracode '+state+' saved, but it could not be applied to the running chat: '+live.error);
+ else toast(val===null?'ultracode back to the default (off)'
+  :'ultracode '+state+' for this chat'+(live.applied?'':' — from the next message')
+   +(val?'. Claude plans each task as a workflow and uses many more tokens':''),val?4200:2200);
+ return d}
 
 function chatChanged(prefs,fresh){
  CHATPREFS=prefs||{};
@@ -5644,8 +5694,11 @@ async function renderHelpers(body,gen){
   if(!st.enabled){box.innerHTML='<div class=note>Turn it on to see the inbox and connect an app.</div>';return}
   box.innerHTML=`<div class=sec>Inbox <span id=hp_badge></span></div><div id=hp_inbox class=note>Loading…</div>
    <div class=sec>Apps</div><div id=hp_apps></div>
+   <div class=sec>Unattended runs <small>— what each app may start on a server while your Mac is off</small></div><div id=hp_runs></div>
    <div class=sec>Connect an app</div><div id=hp_connect></div>`;
-  apps();connect();await inbox();
+  apps();connect();
+  if(typeof runsHelpersMount==='function')runsHelpersMount($('#hp_runs'),st,call);
+  await inbox();
   clearInterval(timer);timer=setInterval(()=>{if(!live()){clearInterval(timer);return}inbox()},4000)};
  // ---- the inbox
  let open={};
@@ -5655,7 +5708,7 @@ async function renderHelpers(body,gen){
   $('#hp_badge').innerHTML=wait.length?`<b style="color:var(--bad,#c33)">${wait.length} waiting for your yes</b>`:'';
   const stats=Object.entries(r.stats||{}),tok=stats.reduce((a,[,v])=>a+v.tokens,0),n=stats.reduce((a,[,v])=>a+v.jobs,0);
   let h='';
-  h+=wait.map(j=>`<div class=card style="margin:6px 0;padding:8px;border:1px solid var(--bad,#c33)"><b>${esc(j.app)}</b> wants a helper to change files${j.workdir?' in <code>'+esc(j.workdir)+'</code>':''}<div style="margin:4px 0;white-space:pre-wrap">${esc(j.task)}</div>
+  h+=wait.map(j=>j.card&&(j.kind==='run_start'||j.kind==='run_extend'||j.card.kind)?`<div data-runcard="${esc(j.id)}"></div>`:`<div class=card style="margin:6px 0;padding:8px;border:1px solid var(--bad,#c33)"><b>${esc(j.app)}</b> wants a helper to change files${j.workdir?' in <code>'+esc(j.workdir)+'</code>':''}<div style="margin:4px 0;white-space:pre-wrap">${esc(j.task)}</div>
     <button class=primary data-yes="${esc(j.id)}">Allow</button> <button class=ghost data-no="${esc(j.id)}">Don't allow</button> <span class=note>${ago(j.created)}</span></div>`).join('');
   h+=threads.length?`<div class=note style="margin-top:8px">Conversations</div>`+threads.map(t=>`<div class=row style="margin:4px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(t.app)}</b> · ${esc(t.name)} ${pill(t.role)} <span class=note>${esc(t.model||'')} · ${t.rounds}/${t.max_rounds} messages${t.unread?' · <b>'+t.unread+' unread</b>':''} · ${ago(t.last)}</span>
     <button class=ghost data-chat="${esc(t.sid)}">Open the chat</button>${t.rounds>=t.max_rounds?` <button class=ghost data-more="${esc(t.id)}">Allow 30 more</button>`:''} <button class=ghost data-end="${esc(t.id)}">End</button></div>`).join(''):'';
@@ -5667,6 +5720,7 @@ async function renderHelpers(body,gen){
      ${j.state==='running'?`<button class=ghost data-cancel="${esc(j.id)}">Stop</button> `:''}${j.sid?`<button class=ghost data-chat="${esc(j.sid)}">Open the chat</button> `:''}${j.answer?`<button class=ghost data-copy="${esc(j.id)}">Copy the answer</button>`:''}</div>`:''}</div>`}).join(''):'<div class=note>Nothing yet. When an app hands Orbit work, it appears here.</div>';
   h+=rest.length?`<div style="margin-top:6px"><button class=ghost id=hp_forget>Clear finished</button></div>`:'';
   box.innerHTML=h;
+  if(typeof runsMountCards==='function')runsMountCards(box,jobs,call,inbox);     // a run request is a card (app6.js)
   box.querySelectorAll('[data-yes]').forEach(b=>b.onclick=async()=>{const d=await call({op:'decide',job:b.dataset.yes,approve:true});if(d&&d.ok===false)toast(d.error||'could not start');inbox()});
   box.querySelectorAll('[data-no]').forEach(b=>b.onclick=async()=>{await call({op:'decide',job:b.dataset.no,approve:false});inbox()});
   box.querySelectorAll('[data-tog]').forEach(b=>b.onclick=()=>{open[b.dataset.tog]=!open[b.dataset.tog];inbox()});

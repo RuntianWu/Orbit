@@ -171,6 +171,21 @@ The phone shows the same chats live, with the model picker, the queue, goals, fi
 
 On the Mac, Settings → Phone → **Show a pairing link**, and open the link (or scan its QR) on the other device. It opens Orbit in that browser, already signed in, and stays signed in until you revoke it. Each device appears under Settings → Phone → Devices with its own name; revoke any one there, or limit it to chats only.
 
+## Keep a chat running on a server
+
+A **server run** is a Claude Code session that keeps working on a server (a cluster or any machine you can log in to) while your Mac is off. You choose how long it may run. It does not stop before then. When Orbit comes back, everything the run did is in an ordinary chat, marked with a small server icon.
+
+- **Start one:** open **Server runs** in the sidebar and press **New run**, type `/run` and what to do, or press **Keep running on server** next to the folder chip of a Claude chat. Say where, in which folder, what to do, for how long, and what it may do without asking. The sentence above **Start** says what will happen in plain words.
+- **The Mac-off promise:** Orbit says **Safe to turn off your Mac** only once the server has taken the run over. Until then it says to keep your Mac on for about a minute. On a cluster the run may wait for a slot first; it starts by itself even if you turn off your Mac.
+- **Permissions are yours, per run.** Plan, Ask, Don't ask, Accept edits, Auto or Bypass. Bypass is never the default and needs a tick that says what it means. You can change a running run's permissions from its banner.
+- **When it needs your OK** and nobody answers: by default it waits 20 minutes, then says no and carries on. You can choose to wait as long as it takes, or never to ask. A parked question shows on the run's card and in its chat banner, and you can answer it from your phone if the phone was paired with full access. **Don't ask again** on one of these starts from the exact command or path, never from "everything", and asks you to confirm if you change it to a bare `*`.
+- **Signing in:** Claude has to be signed in on the server. Server runs uses the server's own sign-in; nothing from your Mac's accounts is sent. If the sign-in runs out, the run waits and says **Needs sign-in**. **Sign in...** opens Orbit's terminal on your Mac with the command typed in; it connects to the server first. Press Enter, open the link it prints, sign in, and paste the code back.
+- **While Orbit was off:** a short list says what finished, what needs you and what is still going. Alerts can reach your Mac, your phone, and (if you allow it) come from the server itself.
+- **Stop all runs** on the Server runs page stops everything, with a final report first unless you choose **Stop now**. The page also prints a command that does the same from any computer.
+- **Other apps** (Claude Science, Claude Code, any MCP client) can ask Orbit to start runs. Each request shows as a card in Settings, Helpers, and waits for your yes unless you saved a narrow pre-approval.
+
+**How it differs from other things in Orbit.** *Crew* is a builder and a reviewer chat on your Mac. *Background tasks* are sessions Claude Code runs on your Mac with no window. *Scheduled* sends messages or prompts at set times from your Mac. A server run lives on the server, so it carries on when your Mac sleeps, restarts or is off.
+
 ## Privacy and safety
 
 - Everything lives on your Mac: chats, files, memory and settings, in Orbit's folder. Nothing is sent anywhere except to the model you choose.
@@ -189,6 +204,16 @@ These work in a Claude Code chat; each is a slash command, and the Claude panel 
 - **`/hooks`**: the hooks your settings run. **`/claude-options`**: a spending limit per run, a thinking budget, the sandbox, what subagents say, when Claude compacts, and the status line.
 - **`/keys`**: your own shortcuts for common actions, and Claude Code's keybindings file. **`/cloud`**: cloud sessions, a pull request's session and remote control, typed into the terminal.
 - A **plan** Claude wants approved appears as a card you can read, with "accept edits", "ask before each edit" and "keep planning". The chat's **cost so far** shows beside the folder.
+
+## Ultracode and workflows
+
+In a Claude Code chat, the word **ultracode** in a message asks Claude to plan that task as a **workflow**: a script that splits the work across several agents, runs them (in parallel where it can) and reports back. Orbit sends your message through as you wrote it, and says "ultracode: asked Claude Code to plan this turn as a workflow" under it. That line only says the request went out; whether Claude then plans a workflow is up to it (and to the tools the chat is allowed, see Easy mode below).
+
+- **For every task in a chat:** the **Ultracode** switch in the engine menu (open it from the engine chip under the chat; Claude Code only), or `/ultracode on` and `/ultracode off`. `/ultracode` on its own says which it is. The switch belongs to the chat, and the engine chip shows *ultracode* while it is on. If Claude Code is already running for the chat, Orbit tells it at once. If that fails, Orbit says why: the setting is still saved for the chat, and Claude Code applies it the next time its process for the chat starts (a process that is kept between answers does not read it again).
+- **In the background:** a workflow starts and the answer carries on. Its row reads *Running in the background*, the background-task chip (marked ⧗) says *workflow*, with how many agents it has started and which phase it is in, and **/tasks** lists it. Open it there to see how far it has got (the full output appears when it finishes), or press **stop**. When it finishes, Claude Code picks the result up and answers in the chat by itself.
+- **It costs more:** a workflow runs many agents, so it uses many more tokens than a normal answer, on your plan or your provider's bill. Use the keyword for the task that deserves it; leave the switch off otherwise.
+- **Any model:** By default Orbit lets Claude Code use the Workflow tool in a Claude Code chat on a local model too; only WebSearch is turned off there. That list of turned-off tools is editable in Settings, and Easy mode narrows it further (next point). Whether a model can plan a good workflow is another matter, and a small one often cannot.
+- **Easy mode** keeps Workflow off, like every other Claude Code tool outside its short list, unless the Ultracode switch is on for the chat. With Easy mode on and the switch off, the keyword is sent but the chat cannot run a workflow.
 
 ## Keyboard shortcuts
 

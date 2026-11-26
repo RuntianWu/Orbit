@@ -285,7 +285,7 @@ class TestTheDockListsFiles(unittest.TestCase):
         open(f, "w").write("base\n"); self.git("add", "."); self.git("commit", "-q", "-m", "base")
         self.git("checkout", "-q", "-b", "other"); open(f, "w").write("other\n"); self.git("commit", "-qam", "o")
         self.git("checkout", "-q", "main"); open(f, "w").write("main\n"); self.git("commit", "-qam", "m")
-        subprocess.run(["git", "-C", self.repo, "merge", "other"], capture_output=True)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "other"], capture_output=True)
         st = q.git_state(self.repo, max_age=0)
         self.assertEqual((st.get("op"), st["conflicts"]), ("merge", 1))
 

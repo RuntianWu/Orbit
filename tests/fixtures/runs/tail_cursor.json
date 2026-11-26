@@ -1,0 +1,47 @@
+{
+ "command": "tail_cursor",
+ "example": {
+  "from": 0,
+  "gap": false,
+  "hb_age_s": 0.6,
+  "now": 1800000000.0,
+  "oldest": 0,
+  "rev": 10,
+  "size": 4163,
+  "state": "idle",
+  "to": 4163,
+  "type": "orbit_cursor"
+ },
+ "shape": {
+  ".from": [
+   "number"
+  ],
+  ".gap": [
+   "bool"
+  ],
+  ".hb_age_s": [
+   "number"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".oldest": [
+   "number"
+  ],
+  ".rev": [
+   "number"
+  ],
+  ".size": [
+   "number"
+  ],
+  ".state": [
+   "str"
+  ],
+  ".to": [
+   "number"
+  ],
+  ".type": [
+   "str"
+  ]
+ }
+}

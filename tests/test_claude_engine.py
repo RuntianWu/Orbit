@@ -837,7 +837,10 @@ class TestClaudeEngineOffline(unittest.TestCase):
         prov = CE.build_argv(c, kind="provider", append=CE.launcher_append(c, None, "provider"))
         sub = CE.build_argv(c, kind="subscription", append=CE.launcher_append(c, None, "subscription"))
         self.assertIn("--exclude-dynamic-system-prompt-sections", local)
-        self.assertIn("Workflow", local)
+        # a local model loses only what needs Anthropic's servers; Workflow, wake-ups, cron and the rest are allowed
+        self.assertEqual(local[local.index("--disallowedTools") + 1], "WebSearch")
+        for tool in ("Workflow", "ScheduleWakeup", "CronCreate", "EnterWorktree", "SendMessage", "RemoteTrigger"):
+            self.assertNotIn(tool, local)
         for a in (prov, sub):
             self.assertNotIn("--exclude-dynamic-system-prompt-sections", a)
             self.assertNotIn("--append-system-prompt", a)

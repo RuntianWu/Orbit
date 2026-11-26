@@ -195,6 +195,32 @@ DEFAULTS = {
   # Extra folders write_file/python/run_shell may touch without turning on
   # "write anywhere" wholesale — each an absolute path.
   "extra_dirs": [],
+  # Server runs (docs/UNATTENDED.md section 9): a chat that keeps working on a server while this Mac is off.
+  # Ranges and values are enforced by runs.settings_validate; these are the defaults every reader sees.
+  "server_runs_enabled": True,             # off hides the nav row and refuses starts
+  "server_runs_max_total": 3,              # 1..16
+  "server_runs_max_per_host": 2,           # 1..6
+  "server_runs_default_host": "",          # a host id, or empty
+  "server_runs_default_hours": 8,          # 1..336
+  "server_runs_default_permission": "acceptEdits",   # any Claude mode except bypassPermissions
+  "server_runs_prompt_kind": "wait_then_no",         # wait_then_no | wait_forever | never_ask
+  "server_runs_prompt_minutes": 20,        # 1..720
+  "server_runs_alert_mac": True,
+  "server_runs_alert_phone": True,
+  "server_runs_alert_server": False,
+  "server_runs_notify_limit": False,       # phone push when a run waits for usage
+  "server_runs_quiet": {"on": False, "from": "22:00", "to": "07:00"},
+  "server_runs_keep_days": 30,             # 1..365
+  "server_runs_ledger_days": 180,          # 30..3650
+  "server_runs_autoarchive_days": 14,      # 0..365, 0 = off
+  "server_runs_mac_availability": "sometimes_off",   # usually_on | sometimes_off | often_off (told to agents)
+  "server_runs_auto_recover": True,
+  "server_runs_import_max_mb": 50,         # 5..500
+  "server_runs_poll_visible_s": 15,        # 5..120
+  "server_runs_poll_active_s": 60,         # 15..600
+  "server_runs_poll_idle_s": 300,          # 60..3600
+  "server_runs_daily_hours": 0,            # 0 = off
+  "server_runs_daily_cost_usd": 0,         # 0 = off; estimated
 }
 
 # ------------------------------------------------------------------ settings
@@ -897,7 +923,7 @@ def _md(src):
 # only when an ordinary fetch is turned away by a bot check. Not a paywall
 # bypass and not a CAPTCHA solver — those bounds are Guardian's and they stand.
 CLOAK_DIR = os.path.expanduser(
-    "~/Rdirectory/Agent/lingtai-agents/.lingtai/guardian/tooling/cloakbrowser")
+    "~/Agent/lingtai-agents/.lingtai/guardian/tooling/cloakbrowser")
 
 BOT_WALL = ("just a moment", "enable javascript and cookies", "checking your browser",
             "cf-browser-verification", "attention required! | cloudflare",
@@ -948,7 +974,7 @@ def t_fetch_url(url):
     return text or "(no readable text)"
 
 AGENT_MEMORY_SEARCH = os.path.expanduser(
-    "~/Rdirectory/Agent/lingtai-agents/scripts/cross_agent_memory_search.py")
+    "~/Agent/lingtai-agents/scripts/cross_agent_memory_search.py")
 
 def t_search_agent_memory(query, limit=20):
     """Read-only search across the other LingTai agents' knowledge files."""
@@ -3194,7 +3220,7 @@ def session_list():
     out = []
     for r in _session_rows():
         ans, was = r.get("answered"), seen.get(r["id"])
-        out.append(dict(r, unread=bool(ans and was and float(ans) > float(was) + 1)))
+        out.append(dict(r, unread=bool(ans and was and float(ans) > float(was) + 1), run=r.get("run"), run_state=r.get("run_state")))
     return out
 
 def _session_rows():
@@ -3235,6 +3261,8 @@ def _session_rows():
                    "goal": (meta.get("goal") or {}).get("status") if isinstance(meta.get("goal"), dict) else None,
                    "queued": len([x for x in (meta.get("queue") or []) if not x.get("at")]),
                    "scheduled": min([x["at"] for x in (meta.get("queue") or []) if x.get("at")] or [0]) or None, "model": meta.get("model"), "host": meta.get("host"),
+                   "run": meta.get("run") if isinstance(meta.get("run"), str) else None,           # a server run's id: this chat belongs to it
+                   "run_state": meta.get("run_state") if isinstance(meta.get("run_state"), str) else None,
                    "n": len([m for m in (msgs or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")])}
             hit = (k, row)
             _SESS_ROWS[f] = hit
@@ -3409,6 +3437,8 @@ def recover_interrupted_sessions(now=None):
         try: raw = json.load(open(os.path.join(SESSIONS, f)))
         except Exception: continue
         if not isinstance(raw, dict) or not raw.get("running_since"): continue
+        # a chat that belongs to a server run never has an answer of its own to pick up: its work is on the server
+        if raw.get("run"): continue
         sid, since = f[:-5], float(raw.get("running_since") or 0)
         msgs = list(raw.get("messages") or [])
         answered = {m.get("tool_call_id") for m in msgs if m.get("role") == "tool"}
@@ -5875,7 +5905,8 @@ def _tighten_stream(resp, secs):
 # have had it read as the other, so the Claude Code list is named separately.
 PER_CHAT = ("easy_mode", "easy_tools", "claude_easy_tools", "helper_model", "review_model",
             "auto_review", "verify_turns", "claude_account",
-            "autonomy_mode", "reasoning_effort", "thinking", "parallel_tools", "delegation", "no_fallback")
+            "autonomy_mode", "reasoning_effort", "thinking", "parallel_tools", "delegation", "no_fallback",
+            "ultracode")
 
 def chat_setting(key, sid=None, default=None):
     """This chat's value for a setting, or the one Orbit uses everywhere."""

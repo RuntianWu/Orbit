@@ -1,0 +1,41 @@
+{
+ "command": "bad_usage",
+ "example": {
+  "error": {
+   "code": "usage",
+   "hint": "",
+   "message": "--mode must be one of plan, default, dontAsk, acceptEdits, auto, bypassPermissions",
+   "retryable": false
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": false,
+  "v": 1
+ },
+ "shape": {
+  ".error.code": [
+   "str"
+  ],
+  ".error.hint": [
+   "str"
+  ],
+  ".error.message": [
+   "str"
+  ],
+  ".error.retryable": [
+   "bool"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

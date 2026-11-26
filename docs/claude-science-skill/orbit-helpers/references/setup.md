@@ -9,3 +9,5 @@ The `orbit_*` tools come from an MCP connector that Orbit offers on the person's
 3. Start a new session so the agent loads the tools, then call `orbit_models`.
 
 Orbit answers only on that Mac and only with a valid token. If a call says the token was refused, the app was removed or its token replaced: ask the person to check Settings > Helpers. If it says Orbit is not running, Orbit is closed or Helpers is off. The agent cannot test the connection from inside its own sandbox (it cannot reach the Mac's local addresses); the connector itself can.
+
+Unattended runs are a separate switch from Orbit actions: the person turns them on per app in Settings > Helpers > Unattended runs, and chooses hosts, folders and limits there.

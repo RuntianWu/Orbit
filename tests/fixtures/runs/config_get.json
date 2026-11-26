@@ -1,0 +1,96 @@
+{
+ "command": "config_get",
+ "example": {
+  "data": {
+   "config": {
+    "claude_search": [],
+    "gpu": {
+     "allowed": false,
+     "approval_env": null
+    },
+    "guard": {
+     "enabled": false,
+     "extra_deny": []
+    },
+    "id": "cluster-a",
+    "kind": "ssh",
+    "max_active_runs": 20,
+    "name_prefix": "orbit_",
+    "profiles": [],
+    "prompt_rules": "",
+    "python": "/usr/bin/python3",
+    "v": 1,
+    "write_roots": [
+     "/shared/example/work"
+    ]
+   },
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.config.claude_search": [
+   "array"
+  ],
+  ".data.config.gpu.allowed": [
+   "bool"
+  ],
+  ".data.config.gpu.approval_env": [
+   "null"
+  ],
+  ".data.config.guard.enabled": [
+   "bool"
+  ],
+  ".data.config.guard.extra_deny": [
+   "array"
+  ],
+  ".data.config.id": [
+   "str"
+  ],
+  ".data.config.kind": [
+   "str"
+  ],
+  ".data.config.max_active_runs": [
+   "number"
+  ],
+  ".data.config.name_prefix": [
+   "str"
+  ],
+  ".data.config.profiles": [
+   "array"
+  ],
+  ".data.config.prompt_rules": [
+   "str"
+  ],
+  ".data.config.python": [
+   "str"
+  ],
+  ".data.config.v": [
+   "number"
+  ],
+  ".data.config.write_roots": [
+   "array"
+  ],
+  ".data.config.write_roots[]": [
+   "str"
+  ],
+  ".data.sha256": [
+   "str"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}

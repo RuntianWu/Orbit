@@ -1,0 +1,39 @@
+{
+ "command": "tail_first_event",
+ "example": {
+  "epoch": 0,
+  "from": "none",
+  "id": "T01",
+  "sub": "state",
+  "to": "queued",
+  "trigger": "create",
+  "ts": 1795622322.531,
+  "type": "orbit_run"
+ },
+ "shape": {
+  ".epoch": [
+   "number"
+  ],
+  ".from": [
+   "str"
+  ],
+  ".id": [
+   "str"
+  ],
+  ".sub": [
+   "str"
+  ],
+  ".to": [
+   "str"
+  ],
+  ".trigger": [
+   "str"
+  ],
+  ".ts": [
+   "number"
+  ],
+  ".type": [
+   "str"
+  ]
+ }
+}

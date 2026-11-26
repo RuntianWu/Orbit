@@ -36,6 +36,99 @@ class FakeBackend:
         t = self.threads[sid]; return {"messages": [m for m in t["msgs"][cursor:] if m["who"] != "app"], "running": sid in self.thread_running, "cursor": len(t["msgs"])}
     def thread_close(self, sid): self.closed.append(sid)
 
+    # unattended runs (the Backend interface of docs/UNATTENDED.md 7.7). `policy` is set by the test that wants runs; ownership comes from it, as it does for the real RunBackend.
+    policy = None
+    run_host_rows = [{"id": "cluster-a", "label": "Example cluster", "kind": "slurm", "shared_account": False, "login": {"logged_in": True, "checked_at": 990.0},
+                      "write_roots": ["/shared/example/work"], "max_hours": 48, "modes_allowed": ["plan", "default", "dontAsk", "acceptEdits", "auto", "bypassPermissions"], "bypass_ok": True,
+                      "gpu": "never", "grant_ok": True, "confirm_every_run": False, "rules_text": "Write only under the work folder.", "active": 0, "limit": 2, "enabled": True},
+                     {"id": "cluster-b", "label": "Shared cluster", "kind": "slurm", "shared_account": True, "login": {"logged_in": None, "checked_at": 0.0},
+                      "write_roots": [], "max_hours": 24, "modes_allowed": ["plan", "default", "acceptEdits"], "bypass_ok": False, "gpu": "ask_person", "grant_ok": False, "confirm_every_run": True,
+                      "rules_text": "", "active": 0, "limit": 1, "enabled": True}]
+    TERMINAL_RUN = ("completed", "failed", "stopped", "expired", "lost")
+
+    def _run_init(self):
+        if not hasattr(self, "fruns"):
+            import copy
+            self.fruns, self.run_calls, self.kill, self.stale, self.fail_start = {}, [], False, 0.0, None
+            self.run_rows_data = copy.deepcopy(self.run_host_rows); self.sync_calls = 0; self.login_override = {}
+
+    def run_hosts(self, client):
+        self._run_init(); return {"hosts": [dict(h, login=self.login_override.get(h["id"], h["login"])) for h in self.run_rows_data], "mac_availability": "sometimes_off", "global_limit": 3}
+
+    def run_login(self, host_id):
+        self._run_init(); return dict(self.login_override.get(host_id) or next(h["login"] for h in self.run_rows_data if h["id"] == host_id))
+
+    def run_start(self, client, spec, approval):
+        self._run_init()
+        if self.fail_start: raise B.BridgeError(self.fail_start)
+        import run_policy as RP
+        rid = RP.run_id_for(client, spec["key"]); self.run_calls.append(("start", client, dict(spec), dict(approval, chosen=dict(approval["chosen"]))))
+        self.fruns[rid] = {"id": rid, "client": client, "state": "starting", "host": spec["host"], "folder": spec["folder"], "name": spec.get("name") or "", "permission": approval["chosen"]["permission_mode"],
+                           "hours": approval["chosen"]["hours"], "started_at": 1000.0, "left_s": approval["chosen"]["hours"] * 3600, "cost_usd": 0.0, "turns": 0, "report": "", "files": [], "last": "", "needs_you": [],
+                           "wall_s": None, "session_id": "sess-" + rid, "ends_at": 1000.0 + approval["chosen"]["hours"] * 3600}
+        return {"id": rid, "state": "launching", "local_sid": "s_" + rid}
+
+    def _run_view(self, r):
+        import run_policy as RP
+        v = {"id": r["id"], "state": r["state"], "title": r["name"], "host": {"id": r["host"]}, "cwd": r["folder"], "permission": r["permission"], "left_s": r["left_s"], "cost_usd": r["cost_usd"], "turns": r["turns"],
+             "started_at": r["started_at"], "finished_at": r.get("finished_at"), "needs_you": [{"tool": t} for t in r["needs_you"]], "last_text": r["last"], "last_seen_at": 1000.0 - self.stale,
+             "ends_at": r["ends_at"], "server": {"sessions": [r["session_id"]]}}
+        v["agent_state"] = RP.agent_state(v); return v
+
+    def run_list(self, client, state="active", origin=None, unseen=False, limit=15):
+        self._run_init(); out = []
+        for rid in self.policy.runs_of(client):
+            r = self.fruns.get(rid)
+            if r is None: continue
+            terminal = r["state"] in self.TERMINAL_RUN; meta = self.policy.run_meta(rid) or {}
+            if origin is not None and meta.get("origin") != origin: continue
+            if unseen and not (terminal and not self.policy.is_seen(rid)): continue
+            if (state == "active" and terminal) or (state == "finished" and not terminal): continue
+            out.append({"id": rid, "name": r["name"], "state": self._run_view(r)["agent_state"], "host": r["host"], "left_s": r["left_s"], "last_line_authored": r["last"], "unseen": terminal and not self.policy.is_seen(rid), "_c": meta.get("created", 0)})
+        out.sort(key=lambda x: -x["_c"])
+        return [{k: v for k, v in x.items() if k != "_c"} for x in out][:limit]
+
+    def run_get(self, client, run_id):
+        self._run_init(); r = self.fruns.get(run_id)
+        return self._run_view(r) if r and self.policy.owner(run_id) == client else None
+
+    def run_read(self, client, run_id, what="progress", cursor="", max_chars=8000):
+        self._run_init(); r = self.fruns[run_id]; v = self._run_view(r); terminal = r["state"] in self.TERMINAL_RUN
+        facts = {"name": r["name"], "host": r["host"], "state": v["agent_state"], "mode": r["permission"], "left_s": r["left_s"], "cost_usd": r["cost_usd"], "turns": r["turns"], "wall_s": r.get("wall_s"),
+                 "needs_you": list(r["needs_you"]), "terminal": terminal}
+        return {"state": v["agent_state"], "facts": facts, "authored": (r["report"] if what == "report" else r["last"])[:max_chars], "files": list(r["files"]), "next": "off-%d" % len(r["last"]), "stale_s": self.stale}
+
+    def run_events(self, client, since): return self.policy.events.since(client, since)
+
+    def run_send(self, client, run_id, text, key):
+        self._run_init(); self.run_calls.append(("send", client, run_id, text, key, (self.policy.run_meta(run_id) or {}).get("app", ""))); return {"ok": True, "seq": len(self.run_calls)}
+
+    def run_stop(self, client, run_id, action, reason):
+        self._run_init(); self.run_calls.append((action, client, run_id, reason))
+        if action == "stop": self.fruns[run_id]["state"] = "finishing"
+        return {"state": "running"}
+
+    def run_extend(self, client, run_id, hours, key):
+        self._run_init(); self.run_calls.append(("extend", client, run_id, hours, key)); r = self.fruns[run_id]; r["ends_at"] += hours * 3600; r["left_s"] += hours * 3600; return {"ends_at": r["ends_at"]}
+
+    def run_stop_all(self, reason):
+        self._run_init(); self.kill = True; n = 0
+        for r in self.fruns.values():
+            if r["state"] not in self.TERMINAL_RUN: r["state"] = "stopped"; n += 1
+        self.run_calls.append(("stop_all", reason)); return {"stopped": n}
+
+    def run_sync(self, run_id=None, budget_s=6):
+        self._run_init(); self.sync_calls += 1; return {"stale_s": self.stale}
+
+    def run_counts(self, client=None, host=None):
+        self._run_init(); mine = set(self.policy.runs_of(client)) if client else set(); a = h = g = 0
+        for rid, r in self.fruns.items():
+            if r["state"] in self.TERMINAL_RUN: continue
+            g += 1; h += int(r["host"] == host); a += int(rid in mine)
+        return {"app": a + (self.policy.open_cards(client) if client else 0), "host": h, "global": g}
+
+    def run_paused(self): self._run_init(); return self.kill
+
 
 class Base(unittest.TestCase):
     def setUp(self):

@@ -1,0 +1,37 @@
+{
+ "command": "set_mode",
+ "example": {
+  "data": {
+   "applied": true,
+   "ctl_id": "o_14b419b1b9",
+   "permission_mode": "plan"
+  },
+  "host": "example-host",
+  "now": 1800000000.0,
+  "ok": true,
+  "v": 1
+ },
+ "shape": {
+  ".data.applied": [
+   "bool"
+  ],
+  ".data.ctl_id": [
+   "str"
+  ],
+  ".data.permission_mode": [
+   "str"
+  ],
+  ".host": [
+   "str"
+  ],
+  ".now": [
+   "number"
+  ],
+  ".ok": [
+   "bool"
+  ],
+  ".v": [
+   "number"
+  ]
+ }
+}
