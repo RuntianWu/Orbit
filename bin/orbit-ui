@@ -4353,6 +4353,10 @@ class _RunChats:
         try: return str(q.chat_fields(sid).get("title") or "")
         except Exception: return ""
 
+    def model(self, sid):
+        try: return str(q.chat_fields(sid).get("model") or "")
+        except Exception: return ""
+
 
 class _RunEngine:
     """runs.EngineHooks over claude_engine and ssh_remote (5.4.3); runs.py never imports the engine."""

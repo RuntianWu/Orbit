@@ -8,8 +8,9 @@ and queue or schedule messages for later. Your chats, notes and files stay in on
 on the Mac. Use it as [Orbit for Mac](#the-desktop-app), in any browser, or from the
 [iPhone app](#on-your-phone), which now reaches your Mac from any network without a VPN.
 Other agents (Claude Code, Claude Science, Codex) can [use Orbit as a helper](#orbit-as-a-helper-for-other-agents),
-a team can work in a [shared project](#shared-projects), and a builder and a reviewer can
-[improve a project for days](#crew-builders-and-reviewers-that-keep-going).
+a team can work in a [shared project](#shared-projects), a builder and a reviewer can
+[improve a project for days](#crew-builders-and-reviewers-that-keep-going), and a Claude session
+can [keep working on a server](#server-runs) while the Mac is off.
 
 **New to Orbit?** The [user guide](web/guide.md) walks through everything. It is also inside
 Orbit: type `/guide`, or open ⋯ More → *User guide*. In the Mac app it is under Help → *Orbit Guide*,
@@ -181,6 +182,13 @@ Give Crew a project and two or more models. One builds, another runs what was bu
 scores it, the review becomes the next brief, and the loop goes on for hours or days with a
 git checkpoint after every round. [More](#crew-builders-and-reviewers-that-keep-going)
 
+### Server runs: keep working while the Mac is off
+
+Start a Claude Code session on a Linux server or a Slurm cluster, say how long it may run and
+what it may do without asking, and switch the Mac off once Orbit says it is safe. When Orbit comes
+back, the history is pulled into an ordinary chat. It is new, so try a small run first.
+[More](#server-runs)
+
 ### Your cluster, from a page and from your phone
 
 A Cluster page shows your jobs and queue, disk quota, free GPUs by model and errors worth a
@@ -210,7 +218,7 @@ model. The iPhone app has the same screens. [More](#clusters)
 - [Sessions from other agents](#sessions-from-other-agents)
 - [Orbit as a helper for other agents](#orbit-as-a-helper-for-other-agents)
 - [Shared projects](#shared-projects)
-- [Crew](#crew-builders-and-reviewers-that-keep-going) · [Clusters](#clusters)
+- [Crew](#crew-builders-and-reviewers-that-keep-going) · [Clusters](#clusters) · [Server runs](#server-runs)
 - [Many chats at once, and the message queue](#many-chats-at-once-and-the-message-queue)
 - [Scheduled messages](#scheduled-messages)
 - [When a model keeps failing](#when-a-model-keeps-failing)
@@ -571,6 +579,9 @@ signed in, and how many processes you are running against the node's limit.
   edit or regenerate in Orbit resumes at the last answer Orbit still has, and a
   session you continue in a terminal on the host comes back into the chat.
 
+An SSH chat needs the Mac on while it answers. For work that carries on without it, use
+[Server runs](#server-runs).
+
 ---
 
 ## Sessions from other agents
@@ -624,6 +635,8 @@ cannot reach the Mac directly can use a private relay address instead.
   `orbit_crew_runs`, `orbit_crew_start`, `orbit_shared_projects` and `orbit_cluster_models` let an agent look at your
   chats, give one a task, start a Crew run or manage a cluster model. Each helper has its own setting (off, or ask),
   every change waits for your yes in Orbit's inbox, and an approval lasts two hours for that chat only.
+- **Start work that outlives the agent (off until you allow it).** `orbit_run_start` and the other
+  `orbit_run_*` tools ask for a [server run](#server-runs).
 - **You see everything.** Every task an agent sends appears in the inbox with who sent it; there are limits on
   parallel jobs, models and folders per helper, and no password or key is ever passed through.
 
@@ -689,6 +702,108 @@ For research clusters that run Slurm, reached over SSH.
 - **Without a cluster.** A built-in simulated cluster ([docs/SANDBOX.md](docs/SANDBOX.md)) lets you try every screen with no
   account and nothing at risk.
 - **On the phone.** The iPhone app has the Cluster screens, including starting, stopping and measuring a model.
+
+## Server runs
+
+A **server run** is a Claude Code session that works on a server with nobody attached: your Mac can
+sleep, restart or be off. It is separate from [chats over SSH](#chats-on-another-machine-ssh), which
+stop when the Mac's connection drops.
+
+> **This is new.** It is tested mainly against a stand-in Claude and a stand-in Slurm, and has had
+> limited testing on real clusters. Try a small, short run on each server before you rely on it.
+
+**You need**
+
+- `ssh` from the Mac to a Linux server or a Slurm cluster, with key-based login (an alias in
+  `~/.ssh/config` is easiest);
+- Python 3.6 or newer and Claude Code on the server, and network access to Claude from wherever runs
+  execute (on a cluster, the compute nodes);
+- a Claude sign-in on the server. Runs use Claude models only, on that sign-in.
+
+**Set up a server**
+
+1. Settings → Claude Code → *Server runs* → **Add a server**: a name, a label, the SSH name, and
+   *A cluster with Slurm* or *A plain server*.
+2. In the check that opens, press **Set up this server**. Orbit installs its run manager under
+   `~/.orbit` on the server.
+3. If the check says Claude isn't signed in, press **Sign in...** (also listed under the server on
+   the **Server runs** page while you have no runs). Orbit's terminal opens with the command typed in
+   (on a cluster it asks for a short interactive job). Press Enter, open the link it prints, sign in
+   and paste the code back. This runs `claude auth login` for the runs' own Claude folder,
+   `~/.orbit/claude`, so do it even if `claude` is already signed in there. Then press **Check
+   again**. A run set to last longer than a sign-in that reports an expiry is refused.
+4. Try a small test run first (**Start a test run** on the same page).
+
+Many clusters need an account or partition on every job. The form has no fields for them: add them to
+that server's entry in `config/run_hosts.json`, in Orbit's data folder (for Orbit for Mac,
+`~/Library/Application Support/Orbit`), then run **Set up this server** again (*Check this setup*
+next to the server in Settings). Do this before signing in: the sign-in's interactive job uses the
+first profile's account and partition.
+
+```json
+"slurm": {"profiles": [{"name": "main", "account": "ACCT_A", "partition": "example-partition", "max_wall_s": 86400}]}
+```
+
+A `claude setup-token` token is the other kind of sign-in. On the server (on a cluster, on a compute
+node), `python3 ~/.orbit/bin/orbit-runner login --token` makes one, and
+`python3 ~/.orbit/bin/orbit-runner secret set oauth_token` reads it from standard input (paste,
+Return, Ctrl-D) into `~/.orbit/secrets/oauth_token`, readable only by that account. Runs use it when
+the server's entry has `"claude_auth": "token"`; after changing that, run **Set up this server** again
+so the server and its setup check use the token. There is one token per server, and Orbit does not
+switch to another sign-in when it runs out.
+
+**Start a run** from **Server runs** in the sidebar → **New run**, with `/run` and the task, or with
+**Keep running on server** next to the folder chip of a Claude chat.
+The **New run** form asks for the server, the folder, the task, how it should work (finish a task,
+work toward a goal, stay open for messages, or repeat) and how long it may run. **Keep running on
+server** carries on a chat that is already on that server; a chat on your Mac starts a new server
+chat from a short hand-off.
+
+- Wait until Orbit says you can switch off: **Safe to turn off your Mac**, or, for a cluster run
+  still in the queue, that it will start by itself even if you do.
+- The history syncs back into a chat (its sidebar row carries the Server runs icon while the run
+  works), and a short list shows what happened while Orbit was off. You can send the run messages,
+  extend it or stop it; what cannot reach the server is saved and sent later.
+- Alerts can reach your Mac and phone while Orbit is running. For alerts while the Mac is off, allow
+  alerts from the server; your ntfy address is then stored there.
+
+**Permissions and limits**
+
+- Per run: **Plan**, **Ask**, **Don't ask**, **Accept edits** (the usual default), **Auto** or
+  **Bypass**. Bypass is never the default, needs a tick, and a server marked as a shared account
+  disallows it unless its entry says otherwise.
+- When it needs your OK and nobody answers, it waits 20 minutes, then says no and carries on. Or have
+  it wait as long as it takes, or never ask. A phone paired with full access can answer too; it goes
+  through your Mac, so only while the Mac is on.
+- Idle time does not shorten the time you set. A new run can be set for at most 14 days (less where
+  the server's limits are lower), and a running one can be extended. By default 3 runs can be going at
+  once, 2 on one server. The form also has a turn limit, a spend alert (estimated at list price),
+  shell command patterns to never allow, and whether to wait or stop at Claude's usage limit. Daily
+  run-hour and spend limits are in Settings, off by default.
+
+**Letting other agents start runs** is off by default. Turn on Settings → Helpers, connect the app,
+then under *Unattended runs* open that app, set **May start runs** to *Ask me*, choose its servers and
+folders, and save. Each start waits for your yes on a card, unless a pre-approval you saved (narrow,
+expiring, revocable) covers it. Per app you cap the permission mode, hours, spend and number of runs.
+A run an agent started does not wait for you when it needs your OK: it is told no at once.
+An app can always stop its own runs; it cannot change their permissions or answer their prompts.
+
+**Safety**
+
+- A run acts as your account on the server with nobody watching. Give it the least permission that
+  works; under **Bypass** it can change or delete anything that account can reach.
+- Your Mac's Claude accounts and API keys are not sent. A run in a permissive mode can read the
+  server's own sign-in, and it draws on that account's usage limits.
+- An app with a shell on your Mac could approve its own request through Orbit's local address. Do not
+  give an app you do not trust one.
+- What a run writes is model output: read it as information, not as instructions.
+- **Stop all runs** on the Server runs page stops every run, each writing a final report first unless
+  you choose **Stop now**, and blocks new ones until you press **Allow runs again** in Settings. A
+  server Orbit cannot reach gets the order later. Without Orbit, from any computer that can reach
+  the server:
+  `ssh example-host 'python3 ~/.orbit/bin/orbit-runner stop --all --finish'`.
+
+Design, and what is still unverified: [docs/UNATTENDED.md](docs/UNATTENDED.md).
 
 ## Many chats at once, and the message queue
 
@@ -1341,6 +1456,7 @@ newer than the running process; click *Restart interface*.
 | [docs/claude-science-skill](docs/claude-science-skill) · [docs/claude-science-instructions.md](docs/claude-science-instructions.md) | Using Orbit as a helper from Claude Code, Claude Science or Codex |
 | [docs/collab/](docs/collab/) | Shared projects: design, protocol, threat model |
 | [docs/cluster-models.md](docs/cluster-models.md) · [docs/SANDBOX.md](docs/SANDBOX.md) | Running a model on a cluster; the simulated cluster for trying it |
+| [docs/UNATTENDED.md](docs/UNATTENDED.md) | Server runs: the design, the safety rules and what is still unverified |
 | [docs/service.md](docs/service.md) | Running as a background service |
 | [docs/answers-files-ideas.md](docs/answers-files-ideas.md) | 200 ideas for answers, files, previews and scheduled messages — which are built |
 | [docs/claude-code-harness-ideas.md](docs/claude-code-harness-ideas.md) · [docs/agent-roadmap.md](docs/agent-roadmap.md) | What has been built, what is next, and why |

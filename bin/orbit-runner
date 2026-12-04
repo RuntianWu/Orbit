@@ -2308,9 +2308,11 @@ def cmd_doctor(args, home):
     else:
         parts = []
         status = "ok"
+        # a host set to "token" signs in with secrets/oauth_token, so that is the sign-in to check
+        checked = "token" if cluster.get("claude_auth") == "token" else "login"
         for c in cands[:3]:
             ver = claude_version(c)
-            au = auth_status(c, home)
+            au = auth_status(c, home, {"claude": {"auth": "token"}} if checked == "token" else None)
             parts.append({"path": c, "version": ver, "loggedIn": bool(au.get("loggedIn")),
                           "authMethod": au.get("authMethod"), "loginExpiresAt": au.get("loginExpiresAt")})
             if not ver:
@@ -2318,7 +2320,7 @@ def cmd_doctor(args, home):
         if status == "ok" and not parts[0]["loggedIn"]:
             status = "warn"
         pinned = os.path.isdir(os.path.join(home, "claude-bin")) and bool(os.listdir(os.path.join(home, "claude-bin")))
-        add("claude", status, {"candidates": parts, "pinned": pinned})
+        add("claude", status, {"candidates": parts, "pinned": pinned, "auth_checked": checked})
     tp = os.path.join(home, "secrets", "oauth_token")
     if os.path.isfile(tp):
         add("token", "ok" if (os.stat(tp).st_mode & 0o077) == 0 else "warn",

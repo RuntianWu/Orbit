@@ -285,6 +285,10 @@ class ChatStore:
     def title(self, sid) -> str:
         raise NotImplementedError("interface")
 
+    def model(self, sid) -> str:
+        """The Orbit model id saved with the chat ("" when none)."""
+        raise NotImplementedError("interface")
+
 
 class EngineHooks:
     """Built by orbit-ui over claude_engine and ssh_remote; a fake in tests. runs.py never imports the engine."""
@@ -492,6 +496,59 @@ def is_claude_model(m) -> bool:
     if not _MODEL_OK.match(m):
         return False
     return bool(_MODEL_ALIAS.match(m)) or m.lower().startswith("claude-")
+
+
+# Orbit model ids that are Claude itself: your subscription, Anthropic's API (through Claude Code or not) and the `claude` CLI.
+_CLAUDE_ID_PREFIXES = ("harness:claude/", "harness:anthropic/", "harness-direct:claude/", "harness-direct:anthropic/", "anthropic:",
+                       "claude-cli:")
+_ENGINE_LABEL = "Claude Code \u00b7 "          # how claude_engine labels an answer, whichever provider's model gave it
+
+
+def claude_model_of_id(mid) -> Optional[str]:
+    """The Claude model a run takes for an Orbit model id ("" = Claude, the host's default), or None when the id is not Claude."""
+    mid = str(mid or "").strip()
+    if not mid:
+        return None
+    for p in _CLAUDE_ID_PREFIXES:
+        if mid.startswith(p):
+            name = mid[len(p):]
+            return name if name != "default" and is_claude_model(name) else ""
+    return mid if is_claude_model(mid) else None
+
+
+def claude_model_of_chat(messages, chat_model: str = "") -> Optional[str]:
+    """The model for "Keep running on server", from what the chat file really holds: "" when it is Claude but nothing says which model
+    (or nothing has answered yet), None when the last answer came from a model that is not Claude.
+
+    An answer's `model` is a display label. For Claude Code answers ("Claude Code <dot> ...", on ANY provider) the Orbit model id is in
+    the `claude` marker of the message that asked; a session brought in from a transcript (`claude_engine.convert`) carries the model's
+    own name after the prefix instead. `chat_model` is the id saved with the chat: what is picked now, not necessarily who answered."""
+    msgs = [m for m in messages or [] if isinstance(m, dict)]
+    picked = claude_model_of_id(chat_model)
+    for i in range(len(msgs) - 1, -1, -1):
+        label = msgs[i].get("model")
+        if msgs[i].get("role") != "assistant" or not isinstance(label, str) or label in ("", "Claude Code"):
+            continue                                    # "Claude Code" alone is the CLI's own synthetic line: no model wrote it
+        if label.startswith(_ENGINE_LABEL):
+            rest = label[len(_ENGINE_LABEL):]
+            if not rest.strip():
+                continue
+            if not re.search(r"\s", rest):               # a transcript's own model name: what really answered
+                return rest if rest.lower().startswith("claude-") and is_claude_model(rest) else None
+            for m in reversed(msgs[:i]):
+                mark = m.get("claude")
+                if isinstance(mark, dict):
+                    if mark.get("model"):
+                        return claude_model_of_id(mark["model"])
+                    break
+            return "" if rest.startswith("Claude ") else None
+        if is_claude_model(label):
+            return label
+        if label.startswith("Claude "):                 # a catalogue name; the chat's id says which model when the two agree
+            same = picked and any(f in picked and f in label.lower() for f in ("opus", "sonnet", "haiku"))
+            return picked if same else ""
+        return None
+    return picked or ""
 
 
 # ---- host profiles (5.2) ------------------------------------------------------------------------------------------------------
@@ -706,7 +763,7 @@ def cluster_json(host: dict) -> dict:
         "max_job_entries": s.get("max_job_entries"), "extra_sbatch": list(s.get("extra_sbatch") or []),
         "max_active_runs": max_runs, "prompt_rules": h["rules_text"],
         "gpu": {"allowed": h["gpu"] == "ok", "approval_env": None},
-        "guard": copy.deepcopy(h["guard"]), "notes": h["notes"],
+        "guard": copy.deepcopy(h["guard"]), "notes": h["notes"], "claude_auth": h["claude_auth"],
     }
 
 
@@ -1262,8 +1319,47 @@ def card_of(rec: dict, now: Optional[float] = None) -> dict:
     }
 
 
-_BLANK_HOSTREC = {"last_ok_at": 0, "last_fail_at": 0, "fails": 0, "backoff_s": 0, "skew_s": 0.0, "doctor": None,
+_BLANK_HOSTREC = {"last_ok_at": 0, "last_fail_at": 0, "fails": 0, "backoff_s": 0, "skew_s": 0.0, "doctor": None, "doctor_auth": "",
                   "runner": {"sha256": "", "version": "", "cluster_sha": ""}, "ntfy_pushed": False, "catch_up": False, "gc_at": 0}
+
+
+# The doctor (5.2.5): how bad a runner check is, and the id Orbit shows a failed runner check under when it is not its own.
+_CHECK_RANK = {"fail": 3, "warn": 2, "ok": 1, "skip": 0}
+_CHECK_SHOWN_AS = {"free": "disk", "ulimits": "limits", "logind": "persist", "submit": "slurm"}
+_CHECK_FAILED = {                                       # fixed sentences: a runner's detail holds paths and account names
+    "python": ("Python on %s can't be used by the run manager.", "setup"),
+    "disk": ("The disk is almost full on %s.", None),
+    "persist": ("%s may stop a run when you disconnect. See the server notes.", None),
+    "slurm": ("Slurm can't be used from %s.", "setup"),
+    "home": ("The run manager's folder on %s can't be written.", "setup"),
+    "flock": ("The file system on %s can't lock files, so runs aren't safe there.", None),
+    "nfs": ("The shared file system check failed on %s.", None),
+}
+
+
+def _worse(a: dict, b: Optional[dict]) -> bool:
+    return b is None or _CHECK_RANK.get(a.get("status"), 1) > _CHECK_RANK.get(b.get("status"), 1)
+
+
+def _profile_names(host: dict, checks: list) -> str:
+    """Which slurm profiles these `submit` checks ("<profile>: <what sbatch said>") are about, as words for the UI; "" when none can
+    be named. What sbatch said is never repeated, and a profile whose name gives away an account is not named."""
+    profiles = [p for p in ((host.get("slurm") or {}).get("profiles") or []) if isinstance(p, dict)]
+    accounts = [str(p["account"]).lower() for p in profiles if p.get("account")]
+    qos = [str(p["qos"]).lower() for p in profiles if p.get("qos")]
+    out: list = []
+    for c in checks:
+        d = c.get("detail") if isinstance(c.get("detail"), str) else ""
+        name = max((str(p.get("name")) for p in profiles if p.get("name") and d.startswith("%s: " % p["name"])), key=len, default="")
+        low = name.lower()
+        if not name or low in qos or any(a == low or (len(a) >= 3 and a in low) for a in accounts):
+            continue
+        shown = repr(_safe(name, 40))
+        if shown not in out:
+            out.append(shown)
+    if not out:
+        return ""
+    return "the profile%s %s" % ("" if len(out) == 1 else "s", ", ".join(out[:3]))
 
 
 class Runs:
@@ -1685,8 +1781,8 @@ class Runs:
         hr = self._hostrec(host["id"])
         if hr["fails"] >= 1 and hr["last_fail_at"] >= hr["last_ok_at"]:
             return "unreachable"
-        d = hr.get("doctor")
-        if isinstance(d, dict) and d.get("state"):
+        d = self._stored_doctor(hr, host)
+        if d and d.get("state"):
             return d["state"]
         return "ready" if hr["last_ok_at"] > 0 else "not_set_up"
 
@@ -1703,7 +1799,7 @@ class Runs:
                     continue
                 hr = self._hostrec(h["id"])
                 out.append(host_view(h, state=self._host_state(h), active=self._count_active(h["id"]), limit=host_limit(h, cfg),
-                                     last_ok_at=hr["last_ok_at"], doctor=hr.get("doctor"), ntfy_pushed=hr.get("ntfy_pushed")))
+                                     last_ok_at=hr["last_ok_at"], doctor=self._stored_doctor(hr, h), ntfy_pushed=hr.get("ntfy_pushed")))
         return out
 
     def host_get(self, host_id) -> dict:
@@ -1739,7 +1835,7 @@ class Runs:
         cfg = self._cfg()
         hr = self._hostrec(norm["id"])
         return host_view(norm, state=self._host_state(norm), active=self._count_active(norm["id"]), limit=host_limit(norm, cfg),
-                         last_ok_at=hr["last_ok_at"], doctor=hr.get("doctor"), ntfy_pushed=hr.get("ntfy_pushed"))
+                         last_ok_at=hr["last_ok_at"], doctor=self._stored_doctor(hr, norm), ntfy_pushed=hr.get("ntfy_pushed"))
 
     def host_delete(self, host_id, force=False) -> None:
         """Refused (conflict) while non-terminal runs exist unless force."""
@@ -1780,9 +1876,10 @@ class Runs:
     def _map_doctor(self, host: dict, ver: dict, doc: dict, deep_doc: Optional[dict], cached: Optional[dict]) -> list:
         label = host["label"]
         kind = host["kind"]
-        by = {}
-        for c in (doc.get("checks") or []) if isinstance(doc, dict) else []:
-            if isinstance(c, dict) and c.get("id"):
+        raw = [c for c in ((doc.get("checks") or []) if isinstance(doc, dict) else []) if isinstance(c, dict) and c.get("id")]
+        by: dict = {}
+        for c in raw:                                   # one id may come several times (a `submit` per profile): the worst one counts
+            if _worse(c, by.get(c["id"])):
                 by[c["id"]] = c
         checks: list = []
 
@@ -1809,21 +1906,38 @@ class Runs:
             logged = self._pick(cd["auth"], "loggedIn", "logged_in")
         expires = self._pick(cd, "loginExpiresAt", "login_expires_at", "expires_at")
         cver = self._pick(cd, "version")
-        if cver is None and isinstance(cd.get("candidates"), list):
-            for cand in cd["candidates"]:
-                if isinstance(cand, dict) and cand.get("version"):
-                    cver = cand["version"]
-                    break
+        cands = [x for x in cd["candidates"] if isinstance(x, dict)] if isinstance(cd.get("candidates"), list) else []
+        if cver is None and cands:
+            cver = cands[0].get("version")              # runs use the newest one: an older copy's version says nothing about it
+        if logged is None and isinstance(cd.get("candidates"), list):
+            # the runner reports each Claude it found: signed in is true when any of them is, false when all are not
+            seen = [cand for cand in cd["candidates"] if isinstance(cand, dict) and isinstance(cand.get("loggedIn"), bool)]
+            if seen:
+                yes = [cand for cand in seen if cand["loggedIn"]]
+                logged = bool(yes)
+                if yes and expires is None:
+                    expires = yes[0].get("loginExpiresAt")
         if not c:
             add("claude", "unknown", "Claude Code was not checked")
         elif c.get("status") == "fail" and not (logged is False and cver):
-            add("claude", "fail", "Claude Code was not found on %s." % label, "setup")
+            if not cands:
+                text = "Claude Code was not found on %s." % label
+            elif not cver:
+                text = "The newest Claude Code on %s, the one runs use, does not report a version." % label
+            else:
+                text = "A copy of Claude Code on %s does not report a version." % label
+            add("claude", "fail", text, "setup")
         else:
             add("claude", "ok" if c.get("status") != "warn" else "warn", "Claude Code %s" % (cver or "is installed"))
         lc = by.get("login") or by.get("auth") or {}
         if logged is None and lc:
             logged = True if lc.get("status") == "ok" else (False if lc.get("status") == "fail" else None)
-        if logged is True:
+        # "Not signed in" counts only when the server checked the sign-in this host uses. An older runner (no `auth_checked`) or an
+        # older cluster.json looks at the login on a token host; `ensure` pushes both, so this must not block the launch that does it.
+        checked = "token" if cd.get("auth_checked") == "token" else "login"
+        if logged is False and cands and checked != host.get("claude_auth", "login"):
+            add("login", "unknown", "Sign-in can be checked once %s has been set up again." % label, "setup")
+        elif logged is True:
             until = ""
             if _is_num(expires):
                 try:
@@ -1862,17 +1976,21 @@ class Runs:
         # slurm
         if kind == "slurm":
             sl, sm = by.get("slurm") or {}, by.get("submit") or {}
+            who = _profile_names(host, [c for c in raw if c["id"] == "submit" and c.get("status") == sm.get("status")]) if sm else ""
             if sl.get("status") == "fail":
                 add("slurm", "fail", "Slurm can't be used from %s." % label, "setup")
             elif sm.get("status") == "fail":
-                add("slurm", "fail", "Jobs can't be submitted with this server's profile.", "setup")
+                add("slurm", "fail", "Jobs can't be submitted with %s." % (who or "this server's profile"), "setup")
+            elif sm.get("status") == "warn":
+                add("slurm", "warn", "A test job with %s gave a warning." % (who or "this server's profile"), "setup")
             elif sl or sm:
                 add("slurm", "ok", "Jobs can be submitted")
             else:
                 add("slurm", "unknown", "Slurm was not checked")
         # limits
         ul = by.get("ulimits") or {}
-        if kind == "slurm" and not (host.get("slurm") or {}).get("login_node_runs_claude"):
+        in_a_job = kind == "slurm" and not (host.get("slurm") or {}).get("login_node_runs_claude")
+        if in_a_job:
             add("limits", "ok", "Login-node limits are not a problem for runs (they run in a job)")
         elif ul.get("status") == "fail":
             add("limits", "fail", "%s limits the memory a program may use, so Claude can't run there." % label)
@@ -1893,14 +2011,14 @@ class Runs:
         cfg = self._cfg()
         active, limit = self._count_active(host["id"]), host_limit(host, cfg)
         add("capacity", "ok" if active < limit else "warn", "%d of %d allowed" % (active, limit))
-        # egress and push (deep only; an earlier deep answer stays until the next one)
+        # egress and push (asked by a deep check; an earlier answer stays until the network or the alert is tested again)
         prev = {c["id"]: c for c in ((cached or {}).get("checks") or []) if isinstance(c, dict)}
-        eg = by.get("egress") if deep_doc is not None else None
-        if deep_doc is not None and eg:
+        eg = by.get("egress")                           # there only when the network was probed this time
+        if eg:
             if eg.get("status") == "ok":
                 add("egress", "ok", "%s can reach Claude's servers" % label)
             else:
-                add("egress", "fail", "%s can't reach Claude's servers from where runs happen." % label, "vpn")
+                add("egress", "fail", "%s can't reach Claude's servers from where runs happen." % label, "deep")
         elif prev.get("egress", {}).get("status") in ("ok", "warn", "fail"):
             checks.append(copy.deepcopy(prev["egress"]))
         else:
@@ -1912,6 +2030,23 @@ class Runs:
             checks.append(copy.deepcopy(pu))
         else:
             add("push", "unknown", "Not tested yet", "deep")
+        # Every other check the runner failed is shown as failed, under Orbit's id where it has one. `claude` was judged above, and the
+        # login node's memory cap does not matter where runs happen in a job.
+        for cid, c in by.items():
+            if c.get("status") != "fail" or cid == "claude" or (cid == "ulimits" and in_a_job):
+                continue
+            shown = _CHECK_SHOWN_AS.get(cid) or re.sub(r"[^A-Za-z0-9_-]", "", str(cid))[:32] or "other"
+            at = next((i for i, x in enumerate(checks) if x["id"] == shown), None)
+            if at is not None and checks[at]["status"] == "fail":
+                continue
+            text, fix = _CHECK_FAILED.get(shown, ("The server's '%s' check failed on %%s." % shown, None))
+            failed = {"id": shown, "status": "fail", "text": text % label}
+            if fix:
+                failed["fix"] = fix
+            if at is None:
+                checks.append(failed)
+            else:
+                checks[at] = failed
         return checks
 
     def _run_doctor(self, host: dict, deep: bool, cached: Optional[dict]) -> dict:
@@ -1939,20 +2074,31 @@ class Runs:
                 checks.append({"id": "runner", "status": "fail", "text": self._host_text(host, e.message, 160) or "The run manager did not answer.", "fix": "setup"})
         if ver is not None:
             doc: dict = {}
-            deep_doc = None
             try:
                 doc = self.client.doctor(host, test_only=(host["kind"] == "slurm")) or {}
             except (RunnerError, TransportError) as e:
-                doc = {}
-                checks.append({"id": "claude", "status": "warn", "text": "The server's own check did not finish: %s" % self._host_text(host, getattr(e, "message", None) or str(e), 120)})
-            if deep:
+                # A failing check makes the runner exit non-zero, but its answer still carries every check it ran (the login node's memory
+                # cap on a Slurm host is one: runs never start there). Use that answer; say "did not finish" only when there is none.
+                kept = getattr(e, "data", None)
+                if isinstance(kept, dict) and isinstance(kept.get("checks"), list) and kept["checks"]:
+                    doc = kept
+                else:
+                    doc = {}
+                    checks.append({"id": "claude", "status": "warn", "text": "The server's own check did not finish: %s" % self._host_text(host, getattr(e, "message", None) or str(e), 120)})
+            # A network test that failed keeps the host not ready, so it is not carried on trust: every later check runs it again.
+            retest = any(c.get("id") == "egress" and c.get("status") == "fail" for c in (cached or {}).get("checks") or [])
+            probe = None
+            if deep or retest:
                 try:
-                    deep_doc = self.client.doctor(host, probe_network=True) or {}
-                except (RunnerError, TransportError):
-                    deep_doc = None
+                    probe = self.client.doctor(host, probe_network=True) or {}
+                except (RunnerError, TransportError) as e:
+                    kept = getattr(e, "data", None)            # a failing check (the login node's memory cap) still brings the network answer
+                    probe = kept if isinstance(kept, dict) and isinstance(kept.get("checks"), list) and kept["checks"] else None
+            deep_doc = probe if deep else None
             merged = dict(doc)
-            if deep_doc is not None:
-                merged["checks"] = list(doc.get("checks") or []) + [c for c in (deep_doc.get("checks") or []) if c.get("id") == "egress"]
+            if probe is not None:
+                merged["checks"] = list(doc.get("checks") or []) + [c for c in (probe.get("checks") or [])
+                                                                    if c.get("id") == "egress" or (deep and c.get("status") == "fail")]
             have = {c["id"] for c in checks}
             for c in self._map_doctor(host, ver, merged, deep_doc, cached):
                 if c["id"] not in have:
@@ -1964,11 +2110,12 @@ class Runs:
             hr["runner"]["sha256"] = str(ver.get("sha256") or "")
         for w in host_warnings(host):
             checks.append({"id": "profile", "status": "warn", "text": w, "fix": "profile"})
-        order = ["ssh", "runner", "python", "claude", "login", "disk", "persist", "slurm", "profile", "limits", "clock", "capacity", "egress", "push"]
+        order = ["ssh", "runner", "python", "home", "flock", "claude", "login", "disk", "persist", "slurm", "profile", "limits", "clock",
+                 "capacity", "egress", "push"]
         checks.sort(key=lambda c: order.index(c["id"]) if c["id"] in order else 99)
         st = {c["id"]: c["status"] for c in checks}
         need = ["ssh", "runner", "python", "claude", "login"] + (["slurm"] if host["kind"] == "slurm" else [])
-        ready = all(st.get(i) == "ok" for i in need)
+        ready = all(st.get(i) == "ok" for i in need) and not any(c["status"] == "fail" for c in checks)
         if not host["enabled"]:
             state = "disabled"
         elif st.get("ssh") == "fail":
@@ -1999,17 +2146,33 @@ class Runs:
         else:
             checks.append({"id": "push", "status": "warn", "text": "The test alert did not go out: %s" % (_clip(r.get("error"), 120) or "no reason given"), "fix": "deep"})
 
+    @staticmethod
+    def _same_sign_in(hr: dict, host: dict) -> bool:
+        """Whether the stored doctor answer was made for the sign-in the profile uses now (`claude_auth`). After a switch between
+        `login` and `token` it judged the other one. A ledger written before this was noted says nothing: its answer counts."""
+        return (hr.get("doctor_auth") or host["claude_auth"]) == host["claude_auth"]
+
+    @classmethod
+    def _stored_doctor(cls, hr: dict, host: dict) -> Optional[dict]:
+        """The stored doctor answer as far as it still describes this profile: None when there is none, or it was made for the other
+        sign-in (it stays in the ledger, and counts again if the profile is switched back)."""
+        d = hr.get("doctor")
+        return d if isinstance(d, dict) and cls._same_sign_in(hr, host) else None
+
     def doctor(self, host_id, deep=False, force=False) -> dict:
         """5.2.5"""
         host = self._host(host_id)
         now = self.now()
         with self._lock:
-            cached = self._hostrec(host_id).get("doctor")
-            if isinstance(cached, dict) and not force and now - float(cached.get("checked_at") or 0) < DOCTOR_TTL_S and (not deep or cached.get("deep")):
+            hr = self._hostrec(host_id)
+            cached = hr.get("doctor")
+            if (isinstance(cached, dict) and not force and self._same_sign_in(hr, host)
+                    and now - float(cached.get("checked_at") or 0) < DOCTOR_TTL_S and (not deep or cached.get("deep"))):
                 return copy.deepcopy(cached)
         result = self._run_doctor(host, bool(deep), cached if isinstance(cached, dict) else None)
         with self._lock:
-            self._hostrec(host_id)["doctor"] = result
+            hr = self._hostrec(host_id)
+            hr["doctor"], hr["doctor_auth"] = result, host["claude_auth"]
             self._commit()
         return copy.deepcopy(result)
 
@@ -2171,8 +2334,9 @@ class Runs:
                 raise RunError("cap_total", "Today's estimated spend ($%.0f) reached your limit (server_runs_daily_cost_usd in Settings)." % spent)
 
     def _login_check(self, host: dict) -> None:
-        d = self._hostrec(host["id"]).get("doctor")
-        if isinstance(d, dict) and self.now() - float(d.get("checked_at") or 0) < LOGIN_FRESH_S:
+        hr = self._hostrec(host["id"])
+        d = hr.get("doctor")
+        if isinstance(d, dict) and self._same_sign_in(hr, host) and self.now() - float(d.get("checked_at") or 0) < LOGIN_FRESH_S:
             st = {c.get("id"): c.get("status") for c in d.get("checks") or []}
             if d.get("state") == "needs_login" or st.get("login") == "fail":
                 raise RunError("login_missing", "Claude isn't signed in on %s. Sign in there first." % host["label"], field="host")
@@ -2308,17 +2472,24 @@ class Runs:
         cfg = self._cfg()
         model = opts.get("model")
         if model is None:
-            for m in reversed(list(self.chats.load(sid) or [])):
-                if isinstance(m, dict) and isinstance(m.get("model"), str) and m["model"]:
-                    model = m["model"]
-                    break
-        if not is_claude_model(model):
+            try:
+                chat_model = str(self.chats.model(sid) or "")
+            except Exception as e:                              # only a hint: the messages are what count
+                log.debug("chat model not read: %s", e)
+                chat_model = ""
+            model = claude_model_of_chat(self.chats.load(sid), chat_model)
+            usable = model is not None
+        else:
+            usable = is_claude_model(model)
+        if not usable:
             raise _bad("not_claude", "This chat uses a model that only runs on your Mac. Pick Claude to run it on a server.", "model")
         title = _safe(opts.get("title") or self.chats.title(sid) or "", 60)
         hours = _int_in(opts.get("hours") if opts.get("hours") is not None else cfg["server_runs_default_hours"], 1, HARD_HOURS, "hours", "Hours", "bad_duration")
         perm = opts.get("permission") or cfg["server_runs_default_permission"]
-        base = {"op_id": opts.get("op_id") or "", "title": title, "duration_s": hours * 3600, "permission": perm, "model": model or "",
+        base = {"op_id": opts.get("op_id") or "", "title": title, "duration_s": hours * 3600, "permission": perm,
                 "bypass_confirmed": bool(opts.get("bypass_confirmed"))}
+        if model:                                       # left out, the host's default model applies
+            base["model"] = model
         for k in ("prompts", "alerts", "mode", "goal_line", "limits"):
             if opts.get(k) is not None:
                 base[k] = opts[k]

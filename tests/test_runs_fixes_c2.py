@@ -9,7 +9,9 @@
 
 Same harness as tests/test_runs.py (FakeWorld, injected clock; no ssh, no network, no model)."""
 import copy
+import json
 import os
+import sys
 
 import pytest
 
@@ -17,7 +19,7 @@ import runs as R
 import runs_client as RC
 import runs_history as H
 from runs import RunError
-from test_runs import Env, make_running, HOSTA
+from test_runs import Env, make_running, HOSTA, HOSTB
 from test_runs_history import FakeServer, HOST, RID, S1, dump, rec_user
 from test_runs_fixes_c import lose, reaps, applied_reaps
 
@@ -511,3 +513,532 @@ def test_s8_the_client_accepts_a_chunk_larger_than_the_limit_it_asked_for():
     ft, rc = client([Reply(0, head + body, "")])
     h, data = rc.transcript(CHOST, CRID, SESSION, 0, limit=1000)
     assert data == body and len(data) > 1000 and h["long"] is True
+
+
+# =====================================================================================================================
+# The doctor on a real Slurm host: a login-node memory cap, and a host that signs in with a saved token
+# =====================================================================================================================
+def _real_shape_doc(logged_in, auth="oauth_token"):
+    """What the real runner reports: one entry per Claude it found, and a `fail` for the login node's memory cap."""
+    return {"summary": {"status": "fail"}, "checks": [
+        {"id": "python", "status": "ok", "detail": "3.9.25"},
+        {"id": "free", "status": "ok", "detail": "10000 MB free"},
+        {"id": "clock", "status": "ok", "detail": "0.0 s from the file server"},
+        {"id": "ulimits", "status": "fail", "detail": "unsupported_for_claude: ulimit -d is finite and under 8 GB"},
+        {"id": "claude", "status": "ok" if logged_in else "warn", "detail": {"candidates": [
+            {"path": "/x/claude-1", "version": "2.1.331", "loggedIn": logged_in, "authMethod": auth if logged_in else "none", "loginExpiresAt": None},
+            {"path": "/x/claude-2", "version": "2.1.330", "loggedIn": logged_in, "authMethod": auth if logged_in else "none", "loginExpiresAt": None}]}},
+        {"id": "slurm", "status": "ok", "detail": {"found": ["sbatch"], "missing": [], "job_id": None}}]}
+
+
+def test_doctor_keeps_the_servers_answer_when_one_of_its_checks_fails(env):
+    """The runner exits non-zero when any check fails but its answer still lists them all; the doctor must use that answer."""
+    from runs_client import RunnerError
+    doc = _real_shape_doc(True)
+
+    def failing(host, **kw):
+        raise RunnerError("env", "1 doctor check(s) failed", exit=3, hint="ulimits", data=doc)
+    env.runs.client.doctor = failing
+    d = env.runs.doctor("cluster-a", force=True)
+    st = {c["id"]: c for c in d["checks"]}
+    assert "did not finish" not in json.dumps(d)
+    assert st["login"]["status"] == "ok" and st["claude"]["text"] == "Claude Code 2.1.331"
+    assert st["limits"]["status"] == "ok"                                                    # runs happen in a job, so the cap is not a problem
+
+
+def test_doctor_without_any_answer_still_says_it_did_not_finish(env):
+    from runs_client import RunnerError
+
+    def failing(host, **kw):
+        raise RunnerError("env", "boom")
+    env.runs.client.doctor = failing
+    d = env.runs.doctor("cluster-a", force=True)
+    assert any("did not finish" in c["text"] for c in d["checks"])
+
+
+def test_doctor_reads_sign_in_from_the_candidate_list(env):
+    host = env.runs.host("cluster-a") if hasattr(env.runs, "host") else R.normalise_host(copy.deepcopy(HOSTA))
+    for logged, expect in ((True, "ok"), (False, "fail")):
+        checks = env.runs._map_doctor(R.normalise_host(host), {"runner_version": "1.0.0"}, _real_shape_doc(logged), None, None)
+        assert {c["id"]: c for c in checks}["login"]["status"] == expect
+
+
+def test_cluster_json_tells_the_server_how_the_host_signs_in(env):
+    h = R.normalise_host(copy.deepcopy(HOSTA))
+    assert R.cluster_json(h)["claude_auth"] == "login"
+    h["claude_auth"] = "token"
+    assert R.cluster_json(R.normalise_host(h))["claude_auth"] == "token"
+
+
+def test_deep_doctor_keeps_the_network_answer_when_another_check_fails(env):
+    from runs_client import RunnerError
+    doc = _real_shape_doc(True)
+    doc["checks"].append({"id": "egress", "status": "ok", "detail": "api.anthropic.com:443 reachable"})
+
+    def failing(host, **kw):
+        raise RunnerError("env", "1 doctor check(s) failed", exit=3, hint="ulimits", data=doc)
+    env.runs.client.doctor = failing
+    d = env.runs.doctor("cluster-a", deep=True, force=True)
+    assert {c["id"]: c for c in d["checks"]}["egress"]["status"] == "ok"
+
+
+# =====================================================================================================================
+# The doctor: every runner check that failed keeps the host not ready and is shown
+# =====================================================================================================================
+def _doctor_over(env, doc, host="cluster-a", **kw):
+    """The doctor over a runner reply that exited non-zero: `RunnerClient` raises and keeps the answer on the error."""
+    from runs_client import RunnerError
+
+    def failing(h, **_kw):
+        raise RunnerError("env", "1 doctor check(s) failed", exit=6, data=copy.deepcopy(doc))
+    env.runs.client.doctor = failing
+    return env.runs.doctor(host, force=True, **kw)
+
+
+def _with_check(doc, cid, status, detail):
+    doc["checks"] = [c for c in doc["checks"] if c["id"] != cid] + [{"id": cid, "status": status, "detail": detail}]
+    return doc
+
+
+def _by_id(d):
+    return {c["id"]: c for c in d["checks"]}
+
+
+def test_doctor_a_slurm_hosts_login_node_memory_cap_alone_keeps_it_ready(env):
+    d = _doctor_over(env, _real_shape_doc(True))
+    assert d["ready"] is True and d["state"] == "ready"
+    assert [c for c in d["checks"] if c["status"] == "fail"] == []
+
+
+@pytest.mark.parametrize("cid,shown,detail", [
+    ("home", "home", "/shared/example/.orbit is not writable"),
+    ("flock", "flock", "a second process got the same flock: locks are not enforced on this file system"),
+    ("free", "disk", "10 MB free"),
+    ("clock", "clock", "500.0 s from the file server"),
+    ("nfs", "nfs", "[Errno 5] /shared/example/.orbit/.nfs-probe-1"),
+    ("logind", "persist", {"kill": True, "linger": False}),
+    ("python", "python", "3.5.0"),
+    ("a_later_check", "a_later_check", "ACCT_A /shared/example/secret"),
+])
+def test_doctor_every_other_failed_runner_check_keeps_the_host_not_ready(env, cid, shown, detail):
+    kind = "example-host" if cid == "logind" else "cluster-a"
+    d = _doctor_over(env, _with_check(_real_shape_doc(True), cid, "fail", detail), host=kind)
+    assert d["ready"] is False and d["state"] == "not_set_up", d
+    assert _by_id(d)[shown]["status"] == "fail"
+    assert len([c for c in d["checks"] if c["id"] == shown]) == 1
+    text = json.dumps(d)
+    assert "/shared/example" not in text and "ACCT_A" not in text
+
+
+@pytest.mark.parametrize("host_id,login_node", [("example-host", False), ("cluster-a", True)])
+def test_doctor_the_memory_cap_counts_where_claude_runs_on_that_machine(host_id, login_node):
+    hosts = [copy.deepcopy(HOSTA), copy.deepcopy(HOSTB)]
+    hosts[0]["slurm"]["login_node_runs_claude"] = login_node
+    env = Env(hosts=hosts)
+    d = _doctor_over(env, _real_shape_doc(True), host=host_id)
+    assert _by_id(d)["limits"]["status"] == "fail" and d["ready"] is False
+
+
+# ---- the same with the REAL runner and the fake Claude -----------------------------------------------------------------------
+def _real_world(tmp_path, over=None, kind="ssh"):
+    """A Runs over the real RunnerClient + LocalTransport + bin/orbit-runner (server home in tmp), one host `example-host`."""
+    from fakes.runner_harness import Harness, RUNNER
+    h = Harness(tmp_path / "srv", sys.executable)
+    prof = {"id": "example-host", "label": "Plain server", "kind": kind, "ssh": "example-ssh-b", "enabled": True, "orbit_home": "~/.orbit",
+            "write_roots": [h.work], "max_hours": 48}
+    prof.update(over or {})
+    env = Env(hosts=[prof])
+    env.runs.client = RC.RunnerClient(RC.LocalTransport({"example-host": h.home}, RUNNER, python=h.py, env=h.env), RUNNER)
+    return env, h
+
+
+def _shim(h, path, body):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("#!/bin/sh\n" + body)
+    os.chmod(path, 0o755)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root writes into any folder")
+def test_real_runner_a_home_that_cannot_be_written_fails_the_doctor(tmp_path):
+    env, h = _real_world(tmp_path)
+    os.chmod(h.home, 0o500)
+    try:
+        d = env.runs.doctor("example-host", force=True)
+    finally:
+        os.chmod(h.home, 0o700)
+    st = _by_id(d)
+    assert st["claude"]["status"] == "ok" and st["login"]["status"] == "ok"
+    assert st["home"]["status"] == "fail" and st["flock"]["status"] == "fail"
+    assert d["ready"] is False and d["state"] == "not_set_up"
+    assert h.home not in json.dumps(d)
+
+
+def _two_profile_world(tmp_path, first_name):
+    profiles = [{"name": first_name, "account": "ACCT_SECRET", "partition": "bad-part", "max_wall_s": 900},
+                {"name": "second", "account": "ACCT_B", "partition": "good-part", "max_wall_s": 900}]
+    env, h = _real_world(tmp_path, kind="slurm", over={"slurm": {"profiles": profiles}})
+    for n in ("squeue", "scontrol", "sacct", "scancel"):
+        _shim(h, os.path.join(h.bin, n), "exit 0\n")
+    _shim(h, os.path.join(h.bin, "sbatch"),
+          'case "$*" in *bad-part*) echo "sbatch: error: Invalid account ACCT_SECRET" >&2; exit 1;; esac\n'
+          'echo "sbatch: Job 1 to start" >&2\nexit 0\n')
+    h.cluster.update({"kind": "slurm", "submit": {"cmd": "sbatch", "extra": [], "host": None}, "profiles": profiles})
+    h.write_cluster()
+    return env, h
+
+
+def test_real_runner_one_failing_slurm_profile_is_not_hidden_by_a_later_good_one(tmp_path):
+    env, _h = _two_profile_world(tmp_path, "first")
+    d = env.runs.doctor("example-host", force=True)
+    sl = _by_id(d)["slurm"]
+    assert sl["status"] == "fail" and "'first'" in sl["text"] and "second" not in sl["text"], sl
+    assert d["ready"] is False
+    assert "ACCT_SECRET" not in json.dumps(d)
+
+
+def test_real_runner_a_profile_named_after_its_account_is_not_named(tmp_path):
+    env, _h = _two_profile_world(tmp_path, "ACCT_SECRET-long")
+    d = env.runs.doctor("example-host", force=True)
+    assert _by_id(d)["slurm"]["status"] == "fail"
+    assert "ACCT_SECRET" not in json.dumps(d)
+
+
+def test_submit_checks_aggregate_worst_status_first(env):
+    host = R.normalise_host(copy.deepcopy(HOSTA))
+    host["slurm"]["profiles"] = [{"name": n} for n in ("a", "b", "c")]
+    for statuses, expect, named in ((("fail", "ok", "skip"), "fail", ["'a'"]), (("ok", "warn", "ok"), "warn", ["'b'"]),
+                                    (("warn", "ok", "fail"), "fail", ["'c'"]), (("fail", "fail", "ok"), "fail", ["'a'", "'b'"]),
+                                    (("ok", "ok", "skip"), "ok", [])):
+        doc = _real_shape_doc(True)
+        doc["checks"] += [{"id": "submit", "status": s, "detail": "%s: sbatch said" % n} for n, s in zip("abc", statuses)]
+        sl = _by_id({"checks": env.runs._map_doctor(host, {"python": "3.9.25"}, doc, None, None)})["slurm"]
+        assert sl["status"] == expect, (statuses, sl)
+        assert all(n in sl["text"] for n in named), (statuses, sl)
+
+
+# =====================================================================================================================
+# A token host whose server has an old runner, or a cluster.json without claude_auth: sign-in cannot be judged yet
+# =====================================================================================================================
+TOKEN_CLAUDE = ('[ "$1" = "--version" ] && { echo "2.1.999 (Claude Code fake)"; exit 0; }\n'
+                'if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo \'{"loggedIn": true, "authMethod": "oauth_token"}\'; exit 0; fi\n'
+                'echo \'{"loggedIn": false, "authMethod": "none"}\'; exit 1\n')
+
+
+def _token_world(tmp_path, with_token=True):
+    env, h = _real_world(tmp_path, over={"claude_auth": "token"})
+    _shim(h, os.path.join(h.bin, "claude"), TOKEN_CLAUDE)
+    if with_token:
+        os.makedirs(os.path.join(h.home, "secrets"), exist_ok=True)
+        with open(os.path.join(h.home, "secrets", "oauth_token"), "w") as fh:
+            fh.write("fake-token\n")
+        os.chmod(os.path.join(h.home, "secrets", "oauth_token"), 0o600)
+    sent = []
+    env.runs.client.create = lambda host, rid, spec, launch=True: sent.append(rid) or {"run_id": rid, "state": "starting"}
+    return env, h, sent
+
+
+def _start_there(env, h):
+    return env.runs.start({"op_id": "o_00000000aa", "host": "example-host", "cwd": h.work, "task": "Say hello."}, {"kind": "you"})
+
+
+def test_real_runner_a_token_host_with_an_unpushed_config_is_not_called_signed_out_and_the_launch_pushes_it(tmp_path):
+    env, h, sent = _token_world(tmp_path)                    # the harness's cluster.json has no claude_auth
+    d = env.runs.doctor("example-host", force=True)
+    lg = _by_id(d)["login"]
+    assert lg["status"] == "unknown" and lg["fix"] == "setup" and d["ready"] is False and d["state"] == "not_set_up", d
+    out = _start_there(env, h)                               # a fresh cached doctor must not refuse the start
+    rec = env.runs._led["runs"][out["id"]]
+    assert sent == [out["id"]], rec["launch"]
+    with open(os.path.join(h.home, "cluster.json")) as fh:
+        assert json.load(fh)["claude_auth"] == "token"
+    assert _by_id(env.runs.doctor("example-host"))["login"]["status"] == "ok"
+
+
+def test_real_runner_a_token_host_without_a_token_still_fails_after_the_push(tmp_path):
+    env, h, sent = _token_world(tmp_path, with_token=False)
+    out = _start_there(env, h)
+    rec = env.runs._led["runs"][out["id"]]
+    assert rec["state"] == "failed" and sent == [] and "signed in" in rec["result"]["summary"]
+    assert _by_id(env.runs.doctor("example-host"))["login"]["status"] == "fail"
+    with pytest.raises(RunError) as e:
+        env.runs.start({"op_id": "o_00000000ab", "host": "example-host", "cwd": h.work, "task": "Again."}, {"kind": "you"})
+    assert e.value.code == "login_missing"
+
+
+@pytest.mark.parametrize("how", ["saved_in_orbit", "edited_by_hand"])
+def test_real_runner_switching_a_host_to_token_drops_the_answer_about_the_other_sign_in(tmp_path, how):
+    """The doctor judged the login while the profile said `login`. After the switch to `token` that cached "signed out" is about
+    the wrong sign-in: it must neither refuse the start nor fail the launch before `ensure` has pushed the change."""
+    env, h = _real_world(tmp_path)
+    _shim(h, os.path.join(h.bin, "claude"), TOKEN_CLAUDE)
+    os.makedirs(os.path.join(h.home, "secrets"), exist_ok=True)
+    with open(os.path.join(h.home, "secrets", "oauth_token"), "w") as fh:
+        fh.write("fake-token\n")
+    os.chmod(os.path.join(h.home, "secrets", "oauth_token"), 0o600)
+    sent = []
+    env.runs.client.create = lambda host, rid, spec, launch=True: sent.append(rid) or {"run_id": rid, "state": "starting"}
+    assert _by_id(env.runs.doctor("example-host", force=True))["login"]["status"] == "fail"
+    prof = {"id": "example-host", "label": "Plain server", "kind": "ssh", "ssh": "example-ssh-b", "enabled": True, "orbit_home": "~/.orbit",
+            "write_roots": [h.work], "max_hours": 48, "claude_auth": "token"}
+    if how == "saved_in_orbit":
+        env.runs.host_save(prof)
+    else:
+        from test_runs import write_hosts
+        write_hosts([prof])
+        env.runs._hosts_cache = (None, [])
+    out = _start_there(env, h)
+    assert sent == [out["id"]], env.runs._led["runs"][out["id"]]["launch"]
+    assert _by_id(env.runs.doctor("example-host"))["login"]["status"] == "ok"
+
+
+def test_an_old_runners_candidate_list_on_a_token_host_is_unknown_not_signed_out(env):
+    """An older runner says nothing about which sign-in it checked; it only ever checked the login."""
+    host = R.normalise_host(dict(copy.deepcopy(HOSTA), claude_auth="token"))
+    st = _by_id({"checks": env.runs._map_doctor(host, {"python": "3.9.25"}, _real_shape_doc(False), None, None)})
+    assert st["login"]["status"] == "unknown" and st["login"]["fix"] == "setup"
+
+
+# =====================================================================================================================
+# The newest Claude (the one runs use) reports no version: an older copy must not turn that into `ok`
+# =====================================================================================================================
+def test_real_runner_a_newest_claude_without_a_version_stays_failed_when_signed_out(tmp_path):
+    env, h = _real_world(tmp_path)
+    folder = os.path.join(h.tmp, "cc")
+    _shim(h, os.path.join(folder, "claude-new"),
+          '[ "$1" = "--version" ] && exit 1\necho \'{"loggedIn": false, "authMethod": "none"}\'; exit 1\n')
+    _shim(h, os.path.join(folder, "claude-old"),
+          '[ "$1" = "--version" ] && { echo "2.1.100"; exit 0; }\necho \'{"loggedIn": false, "authMethod": "none"}\'; exit 1\n')
+    os.utime(os.path.join(folder, "claude-old"), (1000000, 1000000))
+    h.logged_in(False)
+    h.env["PATH"] = "/usr/bin:/bin"
+    env.runs.client.transport.env = h.env
+    h.cluster["claude_search"] = [os.path.join(folder, "claude-*")]
+    h.write_cluster()
+    d = env.runs.doctor("example-host", force=True)
+    st = _by_id(d)
+    assert st["claude"]["status"] == "fail" and "2.1.100" not in st["claude"]["text"], d
+    assert st["login"]["status"] == "fail" and d["ready"] is False and d["state"] == "not_set_up"
+
+
+# =====================================================================================================================
+# "Keep running on server": the model is read from what the engine really stores, not from its display label
+# =====================================================================================================================
+def _live_turn(mid, root, claude_text="Done.", **over):
+    """A turn as claude_engine.run_turn stores it: your message carries the `claude` marker with the Orbit model id; the answer's
+    `model` is a display label ("Claude Code · <model> · <provider>")."""
+    import harness
+    if mid.startswith("claude-qwen-cli"):
+        label = "Claude Code · local Qwen"
+    else:
+        label = "Claude Code · " + harness.resolve(str(root), mid)["label"]
+    mark = {"session": "0b0e6f0a-1111-4222-8333-944455556666", "cwd": "/shared/example/work/proj", "skills": [], "owner": "c1",
+            "model": mid, "ctx_max": 200000}
+    ans = {"role": "assistant", "content": claude_text, "model": label, "claude_uuid": "u-%s" % mid, "t": 2.0}
+    ans.update(over)
+    return [{"role": "user", "content": "go", "t": 1.0, "claude": mark}, ans]
+
+
+def _imported(tmp_path, model):
+    """A terminal session opened in Orbit: the real claude_engine.convert over a transcript, user messages marked without a model."""
+    import claude_engine
+    p = tmp_path / "t.jsonl"
+    rows = [{"type": "user", "message": {"role": "user", "content": "hi"}, "cwd": "/shared/example/work/proj"},
+            {"type": "assistant", "uuid": "a1", "message": {"id": "m1", "role": "assistant", "model": model,
+                                                            "content": [{"type": "text", "text": "hello"}]}}]
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    msgs = claude_engine.convert(str(p))[0]
+    for m in msgs:
+        if m.get("role") == "user":
+            m["claude"] = {"session": "0b0e6f0a-1111-4222-8333-944455556666", "cwd": "/shared/example/work/proj", "skills": []}
+    return msgs
+
+
+def _keep(env, msgs, remote=False, model_id=None):
+    env.chats.chats["k1"] = {"title": "Chat", "extra": {}, "messages": msgs}
+    if model_id is not None:
+        env.chats.model = lambda sid: model_id
+    opts = {"hours": 1, "op_id": "o_00000000c1"}
+    if remote:
+        env.engine.remote["k1"] = {"session_id": "sess-1", "host_path": "~/.claude/projects/x/sess-1.jsonl", "host_ssh": "example-ssh-a",
+                                   "cwd": "/shared/example/work/proj"}
+    else:
+        opts.update(host="cluster-a", cwd="/shared/example/work/proj", seed="handoff")
+    out = env.runs.from_chat("k1", opts)
+    return env.runs._led["runs"][out["id"]]["spec"]["model"]
+
+
+@pytest.mark.parametrize("remote", [False, True])
+@pytest.mark.parametrize("mid,expect", [("harness:claude/opus", "opus"), ("harness:claude/sonnet[1m]", "sonnet[1m]"),
+                                        ("harness:anthropic/claude-opus-5", "claude-opus-5")])
+def test_keep_running_accepts_a_chat_claude_answered(env, tmp_path, mid, expect, remote):
+    assert _keep(env, _live_turn(mid, tmp_path), remote=remote) == expect
+
+
+@pytest.mark.parametrize("mid", ["claude-qwen-cli:default", "harness:deepseek/deepseek-v4-pro"])
+def test_keep_running_refuses_a_chat_another_model_answered_through_claude_code(env, tmp_path, mid):
+    import harness
+    if mid.startswith("harness:"):
+        mid = "harness:deepseek/" + harness.providers(str(tmp_path))["deepseek"]["models"][0]["id"]
+    msgs = _live_turn("harness:claude/opus", tmp_path) + _live_turn(mid, tmp_path)
+    with pytest.raises(RunError) as e:
+        _keep(env, msgs, model_id="harness:claude/opus")             # picking Claude afterwards does not change who answered
+    assert e.value.code == "not_claude" and env.runs._led["runs"] == {}
+
+
+def test_keep_running_reads_the_transcripts_model_of_an_imported_session(env, tmp_path):
+    assert _keep(env, _imported(tmp_path, "claude-sonnet-4-5-20250929")) == "claude-sonnet-4-5-20250929"
+
+
+def test_keep_running_refuses_an_imported_session_of_a_local_model(env, tmp_path):
+    with pytest.raises(RunError) as e:
+        _keep(env, _imported(tmp_path, "mlx-community/Qwen3-example"))
+    assert e.value.code == "not_claude"
+
+
+def test_keep_running_looks_past_claude_codes_own_synthetic_line(env, tmp_path):
+    msgs = _live_turn("harness:claude/haiku", tmp_path)
+    msgs.append({"role": "assistant", "content": "No response requested.", "model": "Claude Code", "claude_uuid": "s1"})
+    assert _keep(env, msgs) == "haiku"
+
+
+def test_keep_running_uses_the_host_default_when_nothing_says_which_model(env):
+    msgs = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "x", "model": "Claude Code", "claude_uuid": "s1"}]
+    assert _keep(env, msgs) == ""
+
+
+@pytest.mark.parametrize("label,model_id,expect", [
+    ("Claude Opus 5", "anthropic:claude-opus-5", "claude-opus-5"),           # Orbit's own agent on the Anthropic API
+    ("Claude Opus · CLI", "claude-cli:opus", "opus"),                        # the `claude` CLI backend
+    ("Claude Opus 5", "", ""),
+    ("Claude Opus 5", "meta:muse-spark-1.3", ""),                            # the picker moved on: the host's default
+])
+def test_keep_running_accepts_a_claude_answer_outside_claude_code(env, label, model_id, expect):
+    msgs = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "x", "model": label}]
+    assert _keep(env, msgs, model_id=model_id) == expect
+
+
+@pytest.mark.parametrize("label", ["Muse Spark 1.3", "Codex · gpt-example", "Antigravity · its default model · CLI"])
+def test_keep_running_refuses_other_engines_even_when_claude_is_picked_now(env, tmp_path, label):
+    msgs = _live_turn("harness:claude/opus", tmp_path) + [{"role": "user", "content": "more"}, {"role": "assistant", "content": "x", "model": label}]
+    with pytest.raises(RunError) as e:
+        _keep(env, msgs, model_id="harness:claude/opus")
+    assert e.value.code == "not_claude"
+
+
+def test_keep_running_gets_the_chats_model_from_orbits_chat_files(tmp_path, monkeypatch):
+    from test_runs_hooks import UI
+    monkeypatch.setattr(UI.q, "SESSIONS", str(tmp_path))
+    UI.q.session_save("c9", [{"role": "user", "content": "hi"}], "t", {"model": "anthropic:claude-opus-5"})
+    UI.q.session_save("c8", [], "t")
+    assert UI._RunChats().model("c9") == "anthropic:claude-opus-5"
+    assert UI._RunChats().model("c8") == "" and UI._RunChats().model("nope") == ""
+
+
+# =====================================================================================================================
+# A failed network test is run again by the next check, not carried on trust into every later one
+# =====================================================================================================================
+def _network(env):
+    """A switch for "can the server reach Claude". As the real runner does, a failed probe exits non-zero and keeps its answer."""
+    real = env.world.doctor
+    net = {"up": True, "probe_answers": True}
+
+    def doctor(host, node=False, probe_network=False, test_only=False):
+        r = real(host, node, probe_network, test_only)
+        if probe_network and not net["probe_answers"]:
+            raise RC.TransportError("connection dropped", "unreachable", True)
+        if probe_network and not net["up"]:
+            r["checks"] = [c for c in r["checks"] if c["id"] != "egress"] + [
+                {"id": "egress", "status": "fail", "detail": "cannot reach api.anthropic.com:443 (TimeoutError)"}]
+            raise RC.RunnerError("env", "1 doctor check(s) failed", exit=6, data=r)
+        return r
+    env.world.doctor = doctor
+    return net
+
+
+def _probes(env):
+    return len([c for c in env.world.calls if c[0] == "doctor" and c[2]])
+
+
+def _deep_check_while_cut_off(env, host_id):
+    env.settings["push_ntfy_url"] = "https://ntfy.example.org/t"
+    env.world.secret_set({"id": host_id}, "ntfy_url", "x")
+    net = _network(env)
+    net["up"] = False
+    d = env.runs.doctor(host_id, deep=True, force=True)
+    eg = _by_id(d)["egress"]
+    assert eg["status"] == "fail" and eg["fix"] == "deep", eg              # a button the web sheet can act on
+    assert _by_id(d)["push"]["status"] == "ok" and d["ready"] is False and d["state"] == "not_set_up", d
+    return net
+
+
+def _view(env, host_id):
+    return next(h for h in env.runs.hosts() if h["id"] == host_id)
+
+
+@pytest.mark.parametrize("host_id", ["cluster-a", "example-host"])
+@pytest.mark.parametrize("how", ["check_again", "setup", "restart"])
+def test_a_network_failure_is_gone_once_a_later_check_reaches_claude(env, host_id, how):
+    net = _deep_check_while_cut_off(env, host_id)
+    net["up"] = True
+    env.clock.adv(3600)
+    alerts = env.world.count("notify_test")
+    if how == "check_again":
+        d = env.runs.doctor(host_id, force=True)
+    elif how == "setup":
+        d = env.runs.setup_host(host_id)["doctor"]
+    else:
+        env.restart()
+        d = env.runs.doctor(host_id)
+    assert _by_id(d)["egress"]["status"] == "ok" and d["ready"] is True and d["state"] == "ready", d
+    assert _by_id(d)["push"]["status"] == "ok" and env.world.count("notify_test") == alerts      # no new test alert
+    assert _view(env, host_id)["state"] == "ready"
+
+
+@pytest.mark.parametrize("host_id", ["cluster-a", "example-host"])
+def test_a_network_failure_stays_while_the_server_still_cannot_reach_claude(env, host_id):
+    net = _deep_check_while_cut_off(env, host_id)
+    d = env.runs.doctor(host_id, force=True)
+    assert _by_id(d)["egress"]["status"] == "fail" and d["ready"] is False and d["state"] == "not_set_up", d
+    net["probe_answers"] = False                                          # the test cannot be run: the last answer stands
+    d = env.runs.doctor(host_id, force=True)
+    assert _by_id(d)["egress"]["status"] == "fail" and _by_id(d)["egress"]["fix"] == "deep" and d["ready"] is False, d
+    net["probe_answers"], net["up"] = True, True
+    assert env.runs.doctor(host_id, force=True)["ready"] is True
+
+
+def test_a_shallow_check_does_not_probe_the_network_without_an_earlier_failure(env):
+    env.runs.doctor("cluster-a", force=True)
+    assert _probes(env) == 0
+    env.runs.doctor("cluster-a", deep=True, force=True)
+    env.runs.doctor("cluster-a", force=True)
+    assert _probes(env) == 1
+
+
+# =====================================================================================================================
+# A stored doctor answer made for the other sign-in does not set the host's state either
+# =====================================================================================================================
+def _signed_out_then_token(env, polled=False):
+    if polled:
+        env.runs._hostrec("cluster-a")["last_ok_at"] = env.clock.now()
+    env.world.st("cluster-a")["logged_in"] = False
+    assert env.runs.doctor("cluster-a", force=True)["state"] == "needs_login"
+    prof = copy.deepcopy(HOSTA)
+    prof["claude_auth"] = "token"
+    return env.runs.host_save(prof)
+
+
+@pytest.mark.parametrize("polled,expect", [(False, "not_set_up"), (True, "ready")])
+def test_a_doctor_answer_for_the_other_sign_in_does_not_set_the_hosts_state(env, polled, expect):
+    saved = _signed_out_then_token(env, polled)
+    env.clock.adv(86400)
+    listed = _view(env, "cluster-a")
+    summary = next(h for h in env.runs.list()["hosts"] if h["id"] == "cluster-a")
+    assert [saved["state"], listed["state"], summary["state"]] == [expect] * 3
+    assert saved["doctor"] is None and listed["doctor"] is None            # its sign-in check is not shown or read either
+
+
+def test_switching_the_sign_in_back_brings_the_stored_answer_back(env):
+    _signed_out_then_token(env)
+    back = env.runs.host_save(copy.deepcopy(HOSTA))
+    assert back["state"] == "needs_login" and back["doctor"]["state"] == "needs_login"
