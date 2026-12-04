@@ -155,7 +155,14 @@ test('the bundler refuses a tree with somebody’s home folder or account name i
   const d = tmp();
   const owner = ['runtian', 'wu'].join('');
   fs.writeFileSync(path.join(d, 'a.py'), `PATH = "/Users/someone/project"  # a placeholder\nSITE = "https://${owner}.com"\n`);
+  const account = ['Runtian', 'Wu'].join('');
+  fs.writeFileSync(path.join(d, 'links.js'), `a = "https://github.com/${account}"\nb = "https://github.com/${account}/Orbit/releases"\nREPO = '${account}/Orbit'\n`);
   assert.deepStrictEqual(B.findings(d), []);
+  for (const [name, bad] of [['d.py', `/home/${owner}/x`], ['e.py', `${owner}@example.com`], ['f.py', `github.com/${owner}-private`], ['g.py', `/data/${owner}/orbit`]]) {
+    fs.writeFileSync(path.join(d, name), bad + '\n');
+    assert.match(B.findings(d).join('\n'), new RegExp(name.replace('.', '\\.') + ": the owner's account name"), bad);
+    fs.rmSync(path.join(d, name));
+  }
   fs.writeFileSync(path.join(d, 'b.py'), 'PATH = "/Users/jane/project"\n');
   fs.writeFileSync(path.join(d, 'c.py'), `user = "${owner}"\n`);
   const got = B.findings(d).join('\n');

@@ -74,13 +74,16 @@ function* walk(dir) {
 // Paths like /Users/someone are placeholders; any other /Users/<name> is somebody's home.
 // The owner's account name is spelled out in pieces so this file does not itself contain it.
 const OWNER = ['runtian', 'wu'].join('');
+const PUBLIC_LINKS = new RegExp(`\\b${OWNER}\\.com\\b|github\\.com/${OWNER}(?![\\w-])|(?<![\\w./-])${OWNER}/orbit(?:-ios)?(?!\\w)`, 'gi');
 const PLACEHOLDER_USERS = new Set(['someone', 'you', 'name', 'user', 'username', 'USER', 'Shared', 'me', 'your-name', 'yourname']);
 function findings(root) {
   const out = [];
   for (const file of walk(root)) {
     const buf = fs.readFileSync(file);
     if (buf.includes(0)) continue;                      // binaries (fonts, images) are not text
-    const text = buf.toString('utf8').split(`${OWNER}.com`).join('');
+    // The author's public links are meant to ship: the website, the GitHub account and its Orbit repositories.
+    // Only those exact forms are set aside; the bare name and home folder paths are still refused.
+    const text = buf.toString('utf8').replace(PUBLIC_LINKS, '');
     const rel = path.relative(root, file);
     let m;
     const users = /\/Users\/([A-Za-z0-9._-]+)/g;
